@@ -34,6 +34,14 @@ async def health():
     active = len(get_job_db().list_jobs(status_filter="running"))
     queued = len(get_job_db().list_jobs(status_filter="queued"))
 
+    # Inference queue visibility (ADR-027) — is the GGUF instance busy, and how
+    # many requests are waiting on the lock?
+    try:
+        import gguf
+        _q = gguf.queue_stats()
+    except Exception:
+        _q = {"active": False, "queued": 0, "active_since": None}
+
     return {
         "status": overall,
         "uptime_seconds": int(uptime),
@@ -41,6 +49,9 @@ async def health():
         "cache_limit": config.MAX_CACHE_MODELS,
         "downloads_active": active,
         "downloads_queued": queued,
+        "infer_active": _q.get("active"),
+        "infer_queued": _q.get("queued"),
+        "infer_active_since": _q.get("active_since"),
         "torch_version": getattr(config.torch, "__version__", None) if config.torch else None,
         "cuda_available": config.torch.cuda.is_available() if config.torch else False,
         "gpu_status": gpu_status,

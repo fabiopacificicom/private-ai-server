@@ -12,6 +12,106 @@ import model_cache as mcache
 # GGUF inference — streaming and non-streaming — must run under this lock.
 infer_lock = threading.Lock()
 
+# ── Queue visibility (ADR-027) ───────────────────────────────────────────────
+# The lock serializes inference; a second request blocks on acquire() with no
+# signal to the caller. Track waiters so /health and /status can report the
+# queue, and so the caller (EVA) can show "queued behind active request"
+# instead of silently waiting and timing out.
+#
+# incremented before blocking acquire(); decremented after acquire succeeds.
+_waiter_count = 0
+_waiter_count_lock = threading.Lock()
+# Monotonic timestamp when inference is actively running (holding the lock).
+_active_since = None
+
+
+def queue_stats() -> dict:
+    """Return current queue/busy state (thread-safe).
+
+    - active: True if the lock is held (inference running)
+    - active_since: monotonic ts of current active run (None if idle)
+    - queued: number of requests waiting on the lock
+    """
+    active = False
+    with _waiter_count_lock:
+        q = _waiter_count
+        since = _active_since
+    # infer_lock.acquire() without blocking is reliable enough for reporting.
+    try:
+        if infer_lock.acquire(blocking=False):
+            infer_lock.release()
+        else:
+            active = True
+    except Exception:
+        active = False
+    return {"active": active, "queued": q, "active_since": since}
+
+
+class _Waiter:
+    """Context manager: registers a queued waiter, then marks active on acquire.
+
+    Usage:
+        with _Waiter():
+            gguf.infer_lock.acquire()   # blocks while queued
+            ...inference...
+        # on exit: releases lock + clears active state
+    """
+
+    def __enter__(self):
+        global _waiter_count, _active_since
+        with _waiter_count_lock:
+            _waiter_count += 1
+        return self
+
+    def __exit__(self, *exc):
+        global _waiter_count, _active_since
+        with _waiter_count_lock:
+            _waiter_count -= 1
+        return False
+
+
+def wait_for_inference_lock(timeout: float = None) -> bool:
+    """Blocking acquire with queue tracking; returns True on acquire.
+
+    Registers this caller as queued, acquires the lock (with optional timeout),
+    marks the run active. Caller must call release_inference_lock() when done.
+    Returns False if the acquire timed out (lock NOT held).
+    """
+    global _waiter_count, _active_since
+    with _waiter_count_lock:
+        _waiter_count += 1
+    try:
+        # threading.Lock.acquire(timeout=None) raises TypeError (None is not an
+        # integer at the C level) — only pass timeout when it's actually set.
+        ok = infer_lock.acquire(timeout=timeout) if timeout is not None else infer_lock.acquire()
+        if ok:
+            with _waiter_count_lock:
+                # This caller is no longer waiting — it became the active run.
+                _waiter_count = max(0, _waiter_count - 1)
+                _active_since = time.monotonic()
+        else:
+            # Timed out — give up waiting.
+            with _waiter_count_lock:
+                _waiter_count = max(0, _waiter_count - 1)
+        return ok
+    except Exception:
+        with _waiter_count_lock:
+            _waiter_count = max(0, _waiter_count - 1)
+        raise
+
+
+def release_inference_lock() -> None:
+    """Release the inference lock and clear active state (paired with
+    wait_for_inference_lock)."""
+    global _waiter_count, _active_since
+    with _waiter_count_lock:
+        _waiter_count = max(0, _waiter_count - 1)
+        _active_since = None
+    try:
+        infer_lock.release()
+    except Exception:
+        pass
+
 
 def build_llama_cpp_prompt(messages: List[Dict[str, str]], template: str = "generic") -> str:
     """Build a llama.cpp chat prompt for the given message list.

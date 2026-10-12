@@ -155,3 +155,27 @@ def test_generate_response_gguf_qwen3_stop_and_template(monkeypatch, gguf_model_
         "gguf_llama_cpp",
     )
     assert resp["message"]["content"] == "hello world"
+
+def test_queue_stats_reports_active_and_queued():
+    """ADR-027: queue_stats() reflects busy + queued waiters."""
+    import gguf as _g
+    # Reset to a clean state
+    try:
+        _g.release_inference_lock()
+    except Exception:
+        pass
+    stats = _g.queue_stats()
+    assert stats["active"] is False
+    assert stats["queued"] == 0
+
+    # Acquire the lock (simulate an active run)
+    _g.wait_for_inference_lock()
+    stats = _g.queue_stats()
+    assert stats["active"] is True
+    assert stats["queued"] == 0
+    assert stats["active_since"] is not None
+
+    # Release and confirm idle
+    _g.release_inference_lock()
+    stats = _g.queue_stats()
+    assert stats["active"] is False

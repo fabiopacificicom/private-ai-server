@@ -151,8 +151,9 @@ async def _stream_gguf(messages, max_tokens: int, temperature: float):
     # The shared Llama instance is not thread-safe; hold the inference lock for
     # the whole stream. Acquired via executor so a waiting request never blocks
     # the event loop (the lock stays held across yields — that is the point).
+    # Queue-tracked: reports busy/queued via /health (ADR-027).
     loop = asyncio.get_running_loop()
-    await loop.run_in_executor(None, gguf.infer_lock.acquire)
+    await loop.run_in_executor(None, gguf.wait_for_inference_lock)
     try:
         try:
             for chunk in llm(prompt_text, max_tokens=max_tokens, temperature=temperature,
@@ -165,7 +166,7 @@ async def _stream_gguf(messages, max_tokens: int, temperature: float):
             config.log.exception("GGUF streaming failed")
             yield f"data: {json.dumps({'error': str(e), 'done': True})}\n\n"
     finally:
-        gguf.infer_lock.release()
+        gguf.release_inference_lock()
 
 
 # ---------------------------------------------------------------------------
@@ -346,13 +347,16 @@ def generate_response(request: ChatRequest, model_name: str, prompt: str, backen
         stop = ["<|im_end|>"] if template == "qwen3" else ["<|user|>", "<|system|>"]
         # Serialize on the shared Llama instance (not thread-safe; concurrent
         # calls crashed CUDA). This path runs in a worker thread, so a plain
-        # with-block is deadlock-free.
+        # blocking acquire is deadlock-free. Queue-tracked via gguf (ADR-027).
         try:
-            with gguf.infer_lock:
+            gguf.wait_for_inference_lock()
+            try:
                 start = time.time_ns()
                 output = llm(prompt_text, max_tokens=request.max_tokens,
                              temperature=request.temperature, stop=stop)
                 duration = time.time_ns() - start
+            finally:
+                gguf.release_inference_lock()
             text = output["choices"][0]["text"].strip()
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"GGUF generation failed: {e}")
