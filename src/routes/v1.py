@@ -121,12 +121,22 @@ def _parse_qwen_tool_call(content: str):
 
 
 def _strip_thinking_prefix(text: str) -> str:
-    """Drop the leading Qwen3 thinking marker (" thinking\n...") when present.
+    """Drop Qwen3's leading thinking block from a generated answer.
 
-    Qwen3 opens with a literal ` thinking` token sequence. For plain answers we
-    only strip the marker + surrounding whitespace; the full thought is dropped
-    only when it precedes a tool call (handled by _parse_qwen_tool_call)."""
-    t = (text or "").lstrip()
+    Qwen3 opens every reply with a literal ` thinking` sequence, runs a hidden
+    chain-of-thought, then emits a ` response` marker before the real answer.
+    For plain answers we cut everything up to and including that marker so the
+    caller gets the clean final text (thinking was also eating the token
+    budget, truncating answers). When no marker exists, fall back to stripping
+    just the leading ` thinking` token.
+    """
+    t = (text or "")
+    # Marker variants Qwen3/llama.cpp emit before the final answer.
+    for marker in ("\nresponse\n", "<|im_start|>response", "\nresponse ", "response\n"):
+        idx = t.find(marker)
+        if idx >= 0:
+            return t[idx + len(marker):].lstrip()
+    t = t.lstrip()
     if t.lower().startswith("thinking"):
         t = t[len("thinking"):].lstrip("\n :").lstrip()
     return t
