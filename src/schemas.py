@@ -27,3 +27,41 @@ class MultimodalChatRequest(BaseModel):
     temperature: float = 0.7
     stream: bool = False
     timeout: Optional[int] = 180
+
+
+# ── OpenAI-compatible chat completions (tools) ────────────────────────────────
+
+
+class OpenAIFunction(BaseModel):
+    name: str
+    description: Optional[str] = ""
+    parameters: Optional[Dict[str, Any]] = None
+
+
+class OpenAIToolFunction(BaseModel):
+    type: str = "function"
+    function: OpenAIFunction
+
+
+class OpenAIToolCall(BaseModel):
+    id: Optional[str] = None
+    type: str = "function"
+    function: Dict[str, Any] = {}
+
+
+class OpenAIMessage(BaseModel):
+    role: str
+    content: Optional[Union[str, None]] = None
+    tool_calls: Optional[List[OpenAIToolCall]] = None
+    tool_call_id: Optional[str] = None
+
+
+class OpenAIChatRequest(BaseModel):
+    model: str
+    messages: List[OpenAIMessage]
+    tools: Optional[List[OpenAIToolFunction]] = None
+    tool_choice: Optional[Union[str, Dict[str, Any]]] = None
+    max_tokens: Optional[int] = None
+    max_completion_tokens: Optional[int] = None
+    temperature: float = 0.7
+    stream: bool = False
