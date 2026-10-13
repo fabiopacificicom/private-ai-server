@@ -32,8 +32,11 @@ router = APIRouter()
 async def _stream_chat(model_name: str, messages: List[Dict[str, str]],
                        max_tokens: int, temperature: float):
     if state.current_model_name != model_name:
+        # Load off the event loop: a cold load takes ~60s, and a synchronous
+        # load here would block /health for the whole duration (server appeared
+        # hung). to_thread keeps the loop responsive.
         try:
-            load_model(model_name)
+            await asyncio.to_thread(load_model, model_name)
         except Exception as e:
             yield f"data: {json.dumps({'error': str(e), 'done': True})}\n\n"
             return
