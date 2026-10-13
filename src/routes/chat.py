@@ -176,19 +176,43 @@ async def _stream_gguf(messages, max_tokens: int, temperature: float):
     # Queue-tracked: reports busy/queued via /health (ADR-027).
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, gguf.wait_for_inference_lock)
-    try:
+
+    # Run llama.cpp generation on a worker thread and ship tokens to the event
+    # loop via an asyncio.Queue: a long prefill/generation no longer blocks the
+    # loop, so /health stays responsive during inference (the server never
+    # "looks hung" mid-request).
+    queue: "asyncio.Queue[tuple]" = asyncio.Queue(maxsize=64)
+
+    def _generate() -> None:
         try:
             for chunk in llm(prompt_text, max_tokens=max_tokens, temperature=temperature,
                              stop=stop, stream=True):
                 delta = chunk["choices"][0].get("text", "")
                 if delta:
-                    yield f"data: {json.dumps({'delta': {'content': delta}, 'done': False})}\n\n"
-            yield f"data: {json.dumps({'delta': {}, 'done': True})}\n\n"
+                    loop.call_soon_threadsafe(queue.put_nowait, ("delta", delta))
+            loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
         except Exception as e:
             config.log.exception("GGUF streaming failed")
-            yield f"data: {json.dumps({'error': str(e), 'done': True})}\n\n"
+            loop.call_soon_threadsafe(queue.put_nowait, ("error", f"GGUF streaming failed: {e}"))
+        finally:
+            gguf.release_inference_lock()
+
+    Thread(target=_generate, daemon=True).start()
+    try:
+        while True:
+            kind, val = await queue.get()
+            if kind == "delta":
+                yield f"data: {json.dumps({'delta': {'content': val}, 'done': False})}\n\n"
+            elif kind == "done":
+                yield f"data: {json.dumps({'delta': {}, 'done': True})}\n\n"
+                break
+            else:  # "error"
+                yield f"data: {json.dumps({'error': val, 'done': True})}\n\n"
+                break
     finally:
-        gguf.release_inference_lock()
+        # Client disconnect: the worker owns the lock and releases it in its own
+        # finally when generation ends — do not release here (would double-release).
+        pass
 
 
 # ---------------------------------------------------------------------------
