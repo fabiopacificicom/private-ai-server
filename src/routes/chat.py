@@ -42,8 +42,14 @@ async def _stream_chat(model_name: str, messages: List[Dict[str, str]],
         yield f"data: {json.dumps({'error': 'No model loaded', 'done': True})}\n\n"
         return
 
-    # Context compression: keep the conversation within CONTEXT_BUDGET_TOKENS.
-    comp = compress_messages(list(messages))
+    # Context compression: keep the conversation within the model's real context
+    # window (default budget was 120k while n_ctx=32768 — compression never
+    # engaged, so oversized histories crashed llama.cpp). Budget = n_ctx - gen.
+    n_ctx = state.model_meta.get(model_name, {}).get("n_ctx")
+    if n_ctx:
+        comp = compress_messages(list(messages), budget=max(1024, n_ctx - int(max_tokens or 0)))
+    else:
+        comp = compress_messages(list(messages))
     if comp["compressed"]:
         config.log.info(
             "Context compression engaged (stream) for %s: before=%s after=%s evicted=%s summary=%s",
@@ -54,6 +60,19 @@ async def _stream_chat(model_name: str, messages: List[Dict[str, str]],
 
     backend = state.model_meta.get(state.current_model_name, {}).get("backend")
     prompt = _build_prompt(messages)
+
+    # Clean overflow guard: never hand llama.cpp a prompt that exceeds its
+    # context window (it used to raise mid-stream → broken 200 with garbage).
+    # Yield an explicit error event so clients (EVA) can surface the reason.
+    if backend == "gguf_llama_cpp" and state.current_model is not None:
+        try:
+            _ptoks = state.current_model.tokenize(prompt.encode("utf-8"))
+            _nctx = state.current_model.n_ctx()
+            if len(_ptoks) + int(max_tokens or 0) > _nctx:
+                yield f"data: {json.dumps({'error': f'Context overflow: {len(_ptoks)} prompt tokens + {max_tokens} max_tokens exceeds model context window of {_nctx}', 'code': 'context_overflow', 'done': True})}\n\n"
+                return
+        except Exception:
+            pass
 
     if backend == "vllm":
         async for chunk in _stream_vllm(prompt, max_tokens, temperature):
@@ -359,7 +378,12 @@ def generate_response(request: ChatRequest, model_name: str, prompt: str, backen
                 gguf.release_inference_lock()
             text = output["choices"][0]["text"].strip()
         except Exception as e:
-            raise HTTPException(status_code=500, detail=f"GGUF generation failed: {e}")
+            detail = f"GGUF generation failed: {e}"
+            # Context overflow is a client error, not a server fault — return a
+            # clean 400 so callers see the reason instead of a generic 500.
+            if "exceed context window" in str(e) or "exceed context" in str(e):
+                raise HTTPException(status_code=400, detail=f"Context overflow: {e}") from e
+            raise HTTPException(status_code=500, detail=detail) from e
         resp = _make_response(model_name, text, duration)
         resp["eval_count"] = output.get("usage", {}).get("completion_tokens")
         return resp
@@ -385,9 +409,15 @@ async def _chat_non_streaming(request: ChatRequest, model_name: str) -> dict:
     if state.current_model is None:
         raise HTTPException(status_code=500, detail="No model loaded.")
 
-    # Context compression: keep the conversation within CONTEXT_BUDGET_TOKENS.
+    # Context compression: keep the conversation within the model's real context
+    # window (default budget was 120k while n_ctx=32768 — compression never
+    # engaged, so oversized histories crashed llama.cpp). Budget = n_ctx - gen.
     messages = request.messages
-    comp = compress_messages(list(messages))
+    n_ctx = state.model_meta.get(model_name, {}).get("n_ctx")
+    if n_ctx:
+        comp = compress_messages(list(messages), budget=max(1024, n_ctx - int(request.max_tokens or 0)))
+    else:
+        comp = compress_messages(list(messages))
     if comp["compressed"]:
         config.log.info(
             "Context compression engaged for %s: before=%s after=%s evicted=%s summary=%s",
