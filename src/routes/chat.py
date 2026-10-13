@@ -1,5 +1,6 @@
 import asyncio
 import json
+import queue
 import time
 import uuid
 from datetime import datetime
@@ -181,7 +182,27 @@ async def _stream_gguf(messages, max_tokens: int, temperature: float):
     # loop via an asyncio.Queue: a long prefill/generation no longer blocks the
     # loop, so /health stays responsive during inference (the server never
     # "looks hung" mid-request).
-    queue: "asyncio.Queue[tuple]" = asyncio.Queue(maxsize=64)
+    queue: "asyncio.Queue[tuple]" = asyncio.Queue()
+
+    def _safe_put(kind, val):
+        """Thread-safe queue put with terminal-event guarantee.
+
+        Deltas may be dropped when the queue is full (streaming hint only), but
+        terminal events (done/error) are never dropped — they drain one slot if
+        needed so the client always sees the stream end.
+        """
+        try:
+            queue.put_nowait((kind, val))
+        except asyncio.QueueFull:
+            if kind in ("done", "error"):
+                try:
+                    queue.get_nowait()
+                except Exception:
+                    pass
+                try:
+                    queue.put_nowait((kind, val))
+                except Exception:
+                    pass
 
     def _generate() -> None:
         try:
@@ -189,11 +210,20 @@ async def _stream_gguf(messages, max_tokens: int, temperature: float):
                              stop=stop, stream=True):
                 delta = chunk["choices"][0].get("text", "")
                 if delta:
-                    loop.call_soon_threadsafe(queue.put_nowait, ("delta", delta))
-            loop.call_soon_threadsafe(queue.put_nowait, ("done", None))
+                    try:
+                        loop.call_soon_threadsafe(_safe_put, "delta", delta)
+                    except RuntimeError:
+                        pass
+            try:
+                loop.call_soon_threadsafe(_safe_put, "done", None)
+            except RuntimeError:
+                pass
         except Exception as e:
             config.log.exception("GGUF streaming failed")
-            loop.call_soon_threadsafe(queue.put_nowait, ("error", f"GGUF streaming failed: {e}"))
+            try:
+                loop.call_soon_threadsafe(_safe_put, "error", f"GGUF streaming failed: {e}")
+            except RuntimeError:
+                pass
         finally:
             gguf.release_inference_lock()
 
