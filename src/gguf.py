@@ -188,10 +188,29 @@ def load_gguf(model_name: str, gguf_path: str) -> None:
                     gguf_path, n_gpu_layers, n_ctx, n_batch)
 
     start_ns = time.time_ns()
-    try:
-        mdl = config.LlamaCpp(model_path=gguf_path, n_gpu_layers=n_gpu_layers, n_ctx=n_ctx,
-                              n_batch=n_batch, verbose=False)
-    except Exception as e:
+    # Watchdog: the LlamaCpp() constructor (19GB offload on this 30B Q2) can
+    # stall silently inside llama.cpp — no timeout, no progress log, the load
+    # thread burns 100% CPU while /health stays "healthy". Every request then
+    # queues behind it forever (EVA's exact-360s timeouts). Run the constructor
+    # on a bounded worker; if it exceeds the budget, raise a clean error so the
+    # caller fails fast instead of hanging the whole server.
+    load_timeout = float(os.getenv("GGUF_LOAD_TIMEOUT_SECONDS", "600"))
+    result_box = {}
+
+    def _construct() -> None:
+        try:
+            result_box["ok"] = config.LlamaCpp(
+                model_path=gguf_path, n_gpu_layers=n_gpu_layers, n_ctx=n_ctx,
+                n_batch=n_batch, verbose=False,
+            )
+        except BaseException as e:  # noqa: BLE001 — surface any load failure
+            result_box["err"] = e
+
+    _t = threading.Thread(target=_construct, daemon=True)
+    _t.start()
+    _t.join(timeout=load_timeout)
+    if "err" in result_box:
+        e = result_box["err"]
         config.log.exception("llama-cpp-python failed for %s", gguf_path)
         msg = str(e)
         # Detect the most common cause: GGUF uses an architecture llama.cpp doesn't know yet
@@ -210,6 +229,18 @@ def load_gguf(model_name: str, gguf_path: str) -> None:
             f"set GGUF_N_GPU_LAYERS=0 to run on CPU; (2) GGUF file is corrupt or incomplete; "
             f"(3) insufficient RAM for n_ctx={n_ctx} — try GGUF_N_CTX=512."
         ) from e
+    if "ok" not in result_box:
+        config.log.error(
+            "GGUF load timed out after %.0fs (n_gpu_layers=%s, n_ctx=%s) — %s",
+            load_timeout, n_gpu_layers, n_ctx, gguf_path,
+        )
+        raise RuntimeError(
+            f"GGUF load timed out after {load_timeout:.0f}s (n_gpu_layers={n_gpu_layers}, "
+            f"n_ctx={n_ctx}). The model file may be corrupt, or this llama-cpp-python build "
+            f"cannot load it. Restart the server and retry; if it persists, reduce "
+            f"GGUF_N_CTX or set GGUF_N_GPU_LAYERS=0 (CPU)."
+        )
+    mdl = result_box["ok"]
     mcache.cache_model(model_name, "gguf_llama_cpp", mdl, extra_meta={
         "load_duration_ns": time.time_ns() - start_ns,
         "local_path": gguf_path,
