@@ -131,8 +131,10 @@ def _strip_thinking_prefix(text: str) -> str:
     just the leading ` thinking` token.
     """
     t = (text or "")
-    # Marker variants Qwen3/llama.cpp emit before the final answer.
-    for marker in ("\nresponse\n", "<|im_start|>response", "\nresponse ", "response\n"):
+    # Marker variants Qwen3/llama.cpp emit before the final answer. The raw
+    # capture shows "\n response\n" (leading space) — match it first, then
+    # fall through the tag/space variants.
+    for marker in ("\n response\n", "\nresponse\n", "<|im_start|>response", "\n response ", "response\n"):
         idx = t.find(marker)
         if idx >= 0:
             return t[idx + len(marker):].lstrip()
