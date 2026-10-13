@@ -188,6 +188,10 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
 
     _id = f"chatcmpl-{abs(hash(model_name)) % 10**12}"
     finish = None
+    # llama.cpp streams the FULL tool name in every chunk; track which index we
+    # already emitted the name for and send name only once (empty on later
+    # chunks) so OpenAI-style delta accumulation (EVA's tool loop) stays clean.
+    emitted_names: set = set()
     try:
         while True:
             kind, val = await queue.get()
@@ -205,6 +209,22 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
             delta = c.get("delta", {})
             if c.get("finish_reason"):
                 finish = c["finish_reason"]
+            # Re-shape tool_calls: drop the name from chunks after the first
+            # for each index (llama.cpp repeats the full name every chunk).
+            tool_calls_out = None
+            if delta.get("tool_calls"):
+                tool_calls_out = []
+                for t in delta["tool_calls"]:
+                    i = t.get("index", 0)
+                    fn = t.get("function") or {}
+                    name = fn.get("name") or ""
+                    if i in emitted_names:
+                        # already sent the name — arguments-only fragment
+                        tool_calls_out.append({"index": i, "function": {"name": "", "arguments": fn.get("arguments") or ""}})
+                    else:
+                        if name:
+                            emitted_names.add(i)
+                        tool_calls_out.append(t)
             payload = {
                 "id": _id,
                 "object": "chat.completion.chunk",
@@ -215,7 +235,7 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
                     "delta": {
                         "role": delta.get("role", "assistant"),
                         "content": delta.get("content") or "",
-                        **({"tool_calls": delta["tool_calls"]} if delta.get("tool_calls") else {}),
+                        **({"tool_calls": tool_calls_out} if tool_calls_out else {}),
                     },
                     "finish_reason": finish,
                 }],
