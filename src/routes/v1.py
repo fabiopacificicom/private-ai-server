@@ -73,13 +73,19 @@ def _with_tools_prompt(messages: List[dict], tools: Optional[List[dict]]) -> Lis
     the stream/non-stream paths parse into the OpenAI contract."""
     if not tools:
         return messages
-    lines = ["You have access to these tools — use them when the task requires:"]
+    lines = ["You have access to these tools:"]
     for t in tools:
         fn = t.get("function") or {}
         name = fn.get("name", "")
         desc = (fn.get("description") or "").strip().replace("\n", " ")
         lines.append(f"  - {name}: {desc[:160]}")
-    lines.append('Emit tool calls as a <tool_call>{"name": ..., "arguments": {...}}</tool_call> block.')
+    lines += [
+        "",
+        "IMPORTANT: when the task requires an action (file ops, web fetch, shell, browsing), "
+        "do NOT describe it in prose. Emit exactly one tool call in this format first:",
+        '<tool_call>{"name": "write_file", "arguments": {"path": "/tmp/x", "content": "hi"}}</tool_call>',
+        "Then wait for the tool result and continue. Only reply in prose once the task is complete.",
+    ]
     manifest = "\n".join(lines)
     if messages and messages[0].get("role") == "system":
         msgs = list(messages)

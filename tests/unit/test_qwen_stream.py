@@ -64,6 +64,31 @@ class TestStripThinking:
         out = strip_thinking(" thinking\nhello")
         assert "thinking" not in out
 
+    def test_pure_thinking_no_marker_returns_empty(self):
+        # Probe 2026-10-14: model narrated in thinking, never emitted the
+        # marker — the leak was emitting the thinking block as content.
+        out = strip_thinking(" thinking\nOkay, the user wants me to create a file "
+                             "called fixcheck.txt. Let me check the tools. "
+                             "There's the write_file tool, which should handle this.")
+        assert out == ""
+
+    def test_plain_answer_unaffected(self):
+        out = strip_thinking("The answer is 4.")
+        assert out == "The answer is 4."
+
+
+class TestSplitMarker:
+    def test_loose_word_inside_thinking_not_matched(self):
+        # "respond\n" (typo variant) must not cut mid-thinking.
+        post, found = split_after_thinking(" thinking\nLet me respond\nwith more\n response\n\nfinal")
+        assert found
+        assert post == "final"
+
+    def test_plain_answer_never_cut(self):
+        post, found = split_after_thinking("Here is my response\nwith a newline inside")
+        assert not found
+        assert post is None
+
 
 class TestToolCallSpan:
     def test_partial_block_none(self):

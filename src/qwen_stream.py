@@ -14,8 +14,17 @@ so tests run fast (the existing suite pays ~2min on `import config`).
 import json
 import re
 
-# Marker Qwen3 emits before the final (post-thinking) block.
-_RESPONSE_MARKERS = ("\n response\n", "\nresponse\n", "<|im_start|>response", "\n response ", "response\n")
+# Qwen3's real marker before the final block is exactly "\n response\n"
+# (leading space, own line). Looser variants ("response\n") matched the word
+# inside thinking text ("Let me respond\n") and leaked thinking into the
+# stream. Only match the strict forms, and only when the text starts with a
+# thinking header — otherwise a plain answer never gets cut.
+_RESPONSE_MARKERS = ("\n response\n", "\nresponse\n", "<|im_start|>assistant", "<|im_start|>response")
+
+
+def _looks_like_thinking(text: str) -> bool:
+    head = (text or "").lstrip()[:40].lower()
+    return head.startswith("thinking") or head.startswith("\nthinking") or "thinking" in head[:20].replace("\n", " ")
 
 
 def parse_tool_call(content):
@@ -70,22 +79,31 @@ def split_after_thinking(text):
     """
     if not text:
         return None, False
+    if not _looks_like_thinking(text):
+        return None, False
     for marker in _RESPONSE_MARKERS:
         idx = text.find(marker)
         if idx >= 0:
+            # Only accept when the marker is on its own line (preceded by the
+            # thinking block, not inside prose).
             return text[idx + len(marker):].lstrip(), True
     return None, False
 
 
 def strip_thinking(text):
-    """Drop the leading thinking block (marker cut), else just the token."""
+    """Drop the leading thinking block (marker cut), else just the token.
+
+    When the text starts like a thinking block but never emits the response
+    marker (Qwen3 Q2_K often peters out mid-thought — probe 2026-10-14), the
+    whole buffer is thinking: return "" so it never leaks as content.
+    Plain answers (no thinking header) pass through untouched.
+    """
     post, found = split_after_thinking(text)
     if found:
         return post
-    t = (text or "").lstrip()
-    if t.lower().startswith("thinking"):
-        t = t[len("thinking"):].lstrip("\n :").lstrip()
-    return t
+    if _looks_like_thinking(text or ""):
+        return ""
+    return text or ""
 
 
 def tool_call_span(buf):
