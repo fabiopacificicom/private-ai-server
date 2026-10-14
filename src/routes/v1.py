@@ -25,6 +25,7 @@ import state
 from loader import load_model
 from schemas import OpenAIChatRequest
 import gguf
+from qwen_stream import parse_tool_call, strip_thinking, split_after_thinking, tool_call_span
 
 router = APIRouter(prefix="/v1", tags=["openai"])
 
@@ -62,86 +63,38 @@ def _to_tools(tools: Optional[List[Any]]) -> Optional[List[dict]]:
     return out or None
 
 
+def _with_tools_prompt(messages: List[dict], tools: Optional[List[dict]]) -> List[dict]:
+    """Inject the available tools as a compact prompt manifest.
+
+    Measured on this server: llama.cpp's native tool grammar with 16 schemas
+    grinds Qwen3-30B-A3B Q2_K to ~117s before the first byte (VS 1.7s with
+    plain inference). The tools are therefore described in the system message
+    instead; Qwen emits its native <tool_call>{json}</tool_call> blocks which
+    the stream/non-stream paths parse into the OpenAI contract."""
+    if not tools:
+        return messages
+    lines = ["You have access to these tools — use them when the task requires:"]
+    for t in tools:
+        fn = t.get("function") or {}
+        name = fn.get("name", "")
+        desc = (fn.get("description") or "").strip().replace("\n", " ")
+        lines.append(f"  - {name}: {desc[:160]}")
+    lines.append('Emit tool calls as a <tool_call>{"name": ..., "arguments": {...}}</tool_call> block.')
+    manifest = "\n".join(lines)
+    if messages and messages[0].get("role") == "system":
+        msgs = list(messages)
+        msgs[0] = dict(msgs[0])
+        msgs[0]["content"] = f"{msgs[0].get('content', '')}\n\n{manifest}"
+        return msgs
+    return [{"role": "system", "content": manifest}] + list(messages)
+
+
 def _usage(start_ns: int, prompt_tokens: int, completion_tokens: int) -> dict:
     return {
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": (prompt_tokens or 0) + (completion_tokens or 0),
     }
-
-
-def _parse_qwen_tool_call(content: str):
-    """Extract a Qwen3-native `<tool_call>...</tool_call>` from generated text.
-
-    Qwen3 (especially the Q2_K GGUF) runs its thinking block first, then emits
-    its tool call as a text block — `<tool_call>\n{"name": ..., "arguments":
-    {...}}\n</tool_call>` — which llama.cpp returns as plain content, not as the
-    structured `tool_calls` field. That made EVA's loop treat a real tool call
-    as a final answer ("narration"). This translates the native block into the
-    OpenAI-shaped tool_calls list and drops the thinking preamble.
-
-    Returns (tool_calls_list, cleaned_content) — (None, content) when no block.
-    """
-    if not content:
-        return None, content
-    m = re.search(r"<tool_call>\s*(.*?)\s*</tool_call>", content, re.DOTALL)
-    inner = m.group(1).strip() if m else None
-    if inner:
-        try:
-            d = json.loads(inner)
-        except Exception:
-            d = None
-    else:
-        # Some Qwen outputs omit the tags: bare JSON object on its own.
-        stripped = content.strip().lstrip("`").strip()
-        if stripped.startswith('{"name"') or stripped.startswith('{"name":'):
-            try:
-                d = json.loads(stripped)
-                inner = stripped
-            except Exception:
-                d = None
-        else:
-            d = None
-    if not isinstance(d, dict) or not d.get("name"):
-        return None, content
-    name = d["name"]
-    args = d.get("arguments")
-    if not isinstance(args, str):
-        try:
-            args = json.dumps(args)
-        except Exception:
-            args = "{}"
-    tool_calls = [{
-        "id": f"call_{abs(hash((name, inner, content))) % 10**12}",
-        "type": "function",
-        "function": {"name": name, "arguments": args},
-    }]
-    cleaned = (content[m.end():].strip() if m else "").strip()
-    return tool_calls, cleaned
-
-
-def _strip_thinking_prefix(text: str) -> str:
-    """Drop Qwen3's leading thinking block from a generated answer.
-
-    Qwen3 opens every reply with a literal ` thinking` sequence, runs a hidden
-    chain-of-thought, then emits a ` response` marker before the real answer.
-    For plain answers we cut everything up to and including that marker so the
-    caller gets the clean final text (thinking was also eating the token
-    budget, truncating answers). When no marker exists, fall back to stripping
-    just the leading ` thinking` token.
-    """
-    t = (text or "")
-    # Marker variants Qwen3/llama.cpp emit before the final answer. The raw
-    # capture shows "\n response\n" (leading space) — match it first, then
-    # fall through the tag/space variants.
-    for marker in ("\n response\n", "\nresponse\n", "<|im_start|>response", "\n response ", "response\n"):
-        idx = t.find(marker)
-        if idx >= 0:
-            return t[idx + len(marker):].lstrip()
-    t = t.lstrip()
-    if t.lower().startswith("thinking"):
-        t = t[len("thinking"):].lstrip("\n :").lstrip()
-    return t
 
 
 def _completion(request: OpenAIChatRequest, model_name: str) -> dict:
@@ -155,15 +108,16 @@ def _completion(request: OpenAIChatRequest, model_name: str) -> dict:
         raise HTTPException(status_code=500, detail="No model loaded.")
 
     max_tokens = request.max_tokens or request.max_completion_tokens or 512
+    messages = _to_messages(request.messages)
+    tools = _to_tools(request.tools)
+    if tools:
+        messages = _with_tools_prompt(messages, tools)
     kwargs: dict = {
-        "messages": _to_messages(request.messages),
+        "messages": messages,
         "temperature": request.temperature,
         "max_tokens": max_tokens,
         "stream": False,
     }
-    if request.tools:
-        kwargs["tools"] = _to_tools(request.tools)
-        kwargs["tool_choice"] = request.tool_choice or "auto"
 
     start_ns = config.time_ns() if hasattr(config, "time_ns") else None
     gguf.wait_for_inference_lock()
@@ -187,15 +141,15 @@ def _completion(request: OpenAIChatRequest, model_name: str) -> dict:
         # Qwen3 emits its native <tool_call>{...}</tool_call> block as plain text
         # (after a thinking pass) rather than the structured field. Translate it
         # into the OpenAI contract so EVA's loop sees a real tool call.
-        parsed_calls, cleaned = _parse_qwen_tool_call(content)
+        parsed_calls, cleaned = parse_tool_call(content)
         if parsed_calls:
             tool_calls = parsed_calls
             content = cleaned
             finish_reason = "tool_calls"
         else:
-            content = _strip_thinking_prefix(content)
+            content = strip_thinking(content)
     else:
-        content = _strip_thinking_prefix(content)
+        content = strip_thinking(content)
 
     return {
         "id": f"chatcmpl-{abs(hash((model_name, datetime.utcnow().isoformat()))) % 10**12}",
@@ -228,15 +182,16 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
         return
 
     max_tokens = request.max_tokens or request.max_completion_tokens or 512
+    messages = _to_messages(request.messages)
+    tools = _to_tools(request.tools)
+    if tools:
+        messages = _with_tools_prompt(messages, tools)
     kwargs: dict = {
-        "messages": _to_messages(request.messages),
+        "messages": messages,
         "temperature": request.temperature,
         "max_tokens": max_tokens,
         "stream": True,
     }
-    if request.tools:
-        kwargs["tools"] = _to_tools(request.tools)
-        kwargs["tool_choice"] = request.tool_choice or "auto"
 
     loop = asyncio.get_running_loop()
     queue: "asyncio.Queue[tuple]" = asyncio.Queue()
@@ -284,6 +239,9 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
     finish = None
     emitted_names: set = set()
     buf = ""
+    got_marker = False
+    cut = 0
+    emitted_total = 0
     try:
         while True:
             kind, val = await queue.get()
@@ -327,16 +285,13 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
                 yield f"data: {json.dumps(payload)}\n\n"
                 continue
 
-            # Text-mode: buffer content. Qwen3 (Q2_K) often runs its thinking
-            # pass then emits its native <tool_call>{...}</tool_call> block as
-            # plain text. Translate that into the OpenAI tool_calls contract as
-            # soon as the block is complete — EVA's loop must see a real tool
-            # call, not narration. Thinking is never streamed.
             content_piece = delta.get("content") or ""
             if content_piece:
                 buf += content_piece
+                # Native <tool_call>{json}</tool_call> block completed? Translate
+                # to the OpenAI contract immediately and close the stream.
                 if request.tools:
-                    parsed, _cleaned = _parse_qwen_tool_call(buf)
+                    parsed, _cleaned = parse_tool_call(buf)
                     if parsed:
                         tc = parsed[0]
                         tcd = [{"index": 0, "id": tc["id"], "type": "function", "function": {"name": tc["function"]["name"], "arguments": tc["function"]["arguments"]}}]
@@ -353,25 +308,47 @@ async def _stream_completion(request: OpenAIChatRequest, model_name: str):
                         yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {}, 'finish_reason': 'tool_calls'}]})}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+                # Stream final answer LIVE (skip thinking preamble). EVA must
+                # see bytes early — buffering everything until generation end
+                # starved it (360s socket timeout -> fallback).
+                if not got_marker:
+                    post, found = split_after_thinking(buf)
+                    if found:
+                        got_marker = True
+                        idx = buf.find(post)
+                        cut = idx if idx >= 0 else len(buf)
+                        buf = buf[:cut] + buf[cut:]  # keep buffer; emit from cut
+                if got_marker:
+                    total = len(buf) - cut
+                    if total > emitted_total:
+                        fresh = buf[cut + emitted_total:]
+                        emitted_total = total
+                        if fresh:
+                            yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': fresh}, 'finish_reason': finish}]})}\n\n"
 
-        # Generation finished. If a tool_call block was buffered, emit it as a
-        # structured call; otherwise emit the cleaned (thinking-stripped) text.
+        # Generation finished. Emit any remaining buffered content: a native
+        # tool block (structured), or the cleaned thinking-stripped text. Only
+        # emit what the live path has NOT already streamed (cut/emitted_total).
         if request.tools:
-            parsed, _cleaned = _parse_qwen_tool_call(buf)
+            parsed, _cleaned = parse_tool_call(buf)
             if parsed:
                 tc = parsed[0]
                 tcd = [{"index": 0, "id": tc["id"], "type": "function", "function": {"name": tc["function"]["name"], "arguments": tc["function"]["arguments"]}}]
                 yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'tool_calls': tcd}, 'finish_reason': 'tool_calls'}]})}\n\n"
                 finish = "tool_calls"
             else:
-                cleaned = _strip_thinking_prefix(buf)
-                if cleaned:
-                    yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': cleaned}, 'finish_reason': 'stop'}]})}\n\n"
+                remaining = strip_thinking(buf[cut:])
+                if not got_marker:
+                    fresh = remaining[emitted_total:]
+                    if fresh:
+                        yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': fresh}, 'finish_reason': 'stop'}]})}\n\n"
                 finish = "stop"
         else:
-            cleaned = _strip_thinking_prefix(buf)
-            if cleaned:
-                yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': cleaned}, 'finish_reason': 'stop'}]})}\n\n"
+            remaining = strip_thinking(buf[cut:])
+            if not got_marker:
+                fresh = remaining[emitted_total:]
+                if fresh:
+                    yield f"data: {json.dumps({'id': _id, 'object': 'chat.completion.chunk', 'created': int(datetime.utcnow().timestamp()), 'model': model_name, 'choices': [{'index': 0, 'delta': {'role': 'assistant', 'content': fresh}, 'finish_reason': 'stop'}]})}\n\n"
             finish = "stop"
 
         # Terminal chunk with finish_reason (tool_calls or stop)
