@@ -241,6 +241,26 @@ def load_gguf(model_name: str, gguf_path: str) -> None:
             f"GGUF_N_CTX or set GGUF_N_GPU_LAYERS=0 (CPU)."
         )
     mdl = result_box["ok"]
+    # Force enable_thinking=False on the chat handler: Qwen3's template then
+    # pre-seeds ` thinking\n\n response\n\n` so the model skips chain-of-thought
+    # and answers directly. Regression (2026-10-16): with CoT on, the model
+    # dumped the whole artifact inline in thinking, burned the max_tokens
+    # budget and truncated <tool_call> mid-JSON (no file written).
+    try:
+        import llama_cpp.llama_chat_format as _lcf
+        from qwen_stream import force_no_thinking
+
+        _handler = (
+            mdl.chat_handler
+            or mdl._chat_handlers.get(mdl.chat_format)
+            or _lcf.get_chat_completion_handler(mdl.chat_format)
+        )
+        if _handler is not None:
+            mdl.chat_handler = force_no_thinking(_handler)
+            config.log.info("no-thinking wrapper installed on chat handler (%s)", type(_handler).__name__)
+    except Exception as _e:  # noqa: BLE001 — never block model load on the wrapper
+        config.log.warning("no-thinking wrapper skipped: %s", _e)
+
     mcache.cache_model(model_name, "gguf_llama_cpp", mdl, extra_meta={
         "load_duration_ns": time.time_ns() - start_ns,
         "local_path": gguf_path,

@@ -106,6 +106,27 @@ def strip_thinking(text):
     return text or ""
 
 
+def force_no_thinking(handler):
+    """Wrap a llama-cpp chat handler to force enable_thinking=False.
+
+    Qwen3's GGUF chat template pre-seeds ` thinking\n\n response\n\n` when
+    enable_thinking is false, so the model skips the chain-of-thought block
+    and answers directly. Regression (2026-10-16): with thinking enabled the
+    model dumped the entire artifact inline in CoT, burning the max_tokens
+    budget and truncating the <tool_call> block mid-JSON (no file written).
+
+    Keeps all other kwargs intact; a caller can never re-enable thinking.
+    """
+    if handler is None:
+        return None
+
+    def _wrapped(*args, **kwargs):
+        kwargs["enable_thinking"] = False
+        return handler(*args, **kwargs)
+
+    return _wrapped
+
+
 def tool_call_span(buf):
     """Return (span_start, span_end, parsed) for a COMPLETE tool block, else None.
 
