@@ -107,3 +107,36 @@ class TestToolCallSpan:
 
     def test_no_block(self):
         assert tool_call_span("no tools here") is None
+
+class TestParseToolCallMissingClosingTag:
+    """Qwen3 Q2_K sometimes emits <tool_call>{complete JSON} but drops the
+    closing </tool_call>. The JSON is valid and complete — we must still parse
+    it (regression 2026-10-16: file never written, no_skill recorded)."""
+
+    def test_complete_json_without_closing_tag(self):
+        content = ('<tool_call>{"name": "write_file", "arguments": '
+                   '{"path": "/tmp/x", "content": "<h1>hi</h1>", "dry_run": false}}')
+        calls, cleaned = parse_tool_call(content)
+        assert calls and len(calls) == 1
+        assert calls[0]["function"]["name"] == "write_file"
+        args = calls[0]["function"]["arguments"]
+        assert '"path"' in args and '"content"' in args
+        assert cleaned == ""
+
+    def test_json_with_braces_inside_strings(self):
+        # CSS/HTML content with braces must not break the parse
+        content = ('<tool_call>{"name": "write_file", "arguments": '
+                   '{"path": "/tmp/x", "content": "body{color:red} a{color:blue}"}}')
+        calls, _cleaned = parse_tool_call(content)
+        assert calls and calls[0]["function"]["name"] == "write_file"
+
+    def test_bare_json_leading_tag_no_closing(self):
+        content = ('<tool_call>\n{"name": "read_file", "arguments": {"path": "/etc/hostname"}}\n')
+        calls, cleaned = parse_tool_call(content)
+        assert calls and calls[0]["function"]["name"] == "read_file"
+
+    def test_truly_truncated_json_still_none(self):
+        # If the JSON itself is incomplete (no closing brace), keep returning None
+        content = '<tool_call>{"name": "write_file", "arguments": {"path": "/tmp/x"'
+        calls, _cleaned = parse_tool_call(content)
+        assert calls is None

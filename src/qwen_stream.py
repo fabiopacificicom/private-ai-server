@@ -43,15 +43,33 @@ def parse_tool_call(content):
         except Exception:
             d = None
     else:
-        stripped = content.strip().lstrip("`").strip()
-        if stripped.startswith('{"name"') or stripped.startswith('{"name":'):
+        # Qwen3 Q2_K sometimes emits <tool_call>{complete JSON} but drops the
+        # closing </tool_call>. Recover it: raw_decode handles nested braces
+        # inside HTML/CSS strings, and stops at the end of the first complete
+        # JSON value (so trailing prose is ignored, truncated JSON stays None).
+        # Regression 2026-10-16: file never written because the missing closing
+        # tag made the complete JSON look like prose.
+        _tag = "<tool_call>"
+        _tag_idx = content.find(_tag)
+        if _tag_idx >= 0:
+            _after = content[_tag_idx + len(_tag):].lstrip()
             try:
-                d = json.loads(stripped)
-                inner = stripped
+                d, _end = json.JSONDecoder().raw_decode(_after)
+                inner = _after[:_end].strip()
             except Exception:
                 d = None
         else:
             d = None
+        if not isinstance(d, dict) or not d.get("name"):
+            stripped = content.strip().lstrip("`").strip()
+            if stripped.startswith('{"name"') or stripped.startswith('{"name":'):
+                try:
+                    d = json.loads(stripped)
+                    inner = stripped
+                except Exception:
+                    d = None
+            else:
+                d = None
     if not isinstance(d, dict) or not d.get("name"):
         return None, content
     name = d["name"]
