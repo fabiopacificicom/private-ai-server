@@ -184,5 +184,14 @@ _handler.setFormatter(logging.Formatter(
     datefmt="%Y-%m-%d %H:%M:%S",
 ))
 _root.addHandler(_handler)
+# kernel-evolving trace (2026-10-17, Fabio): mirror ALL logs to a file so
+# EVA's [raw input]/[raw response]/[critique]/[function calling] markers are
+# readable outside the launch socket. Log-only change; no behavior change.
+_file = logging.FileHandler("/tmp/ai-server-8005.log", encoding="utf-8")
+_file.setFormatter(logging.Formatter(
+    fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+))
+_root.addHandler(_file)
 # Uvicorn already has its own access log; don't double-log it.
 logging.getLogger("uvicorn.access").propagate = True

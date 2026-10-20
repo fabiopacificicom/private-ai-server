@@ -492,6 +492,25 @@ def load_model(model_name: str) -> None:
     if _try_vllm(model_name, local_path):
         return
 
+    # Resolve a snapshot directory to the .gguf file inside it. The manifest
+    # stores the snapshot *directory* as local_path (backend=None), which
+    # neither matches the gguf_llama_cpp backend check nor ends with .gguf,
+    # so GGUF models fell through to the Transformers path and failed on the
+    # missing config.json. Resolve the file and mark the backend explicitly.
+    if os.path.isdir(local_path):
+        gguf_candidates = [
+            os.path.join(local_path, f)
+            for f in sorted(os.listdir(local_path))
+            if f.lower().endswith(".gguf")
+        ]
+        if gguf_candidates:
+            local_path = gguf_candidates[0]
+            state.model_meta[model_name] = {
+                **state.model_meta.get(model_name, {}),
+                "local_path": local_path,
+                "backend": "gguf_llama_cpp",
+            }
+
     is_gguf = (
         state.model_meta.get(model_name, {}).get("backend") == "gguf_llama_cpp"
         or local_path.lower().endswith(".gguf")
