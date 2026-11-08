@@ -172,20 +172,76 @@ def detect_chat_template(model_name: str = "", gguf_meta: dict | None = None) ->
     return "generic"
 
 
+def _resolve_gpu_layers(gguf_path: str) -> int:
+    """Resolve llama.cpp `n_gpu_layers` from env (granular layer split).
+
+    Semantics of `GGUF_N_GPU_LAYERS`:
+      - integer >= 0: used verbatim (0 = CPU-only; -1 = all layers on GPU).
+      - "auto": estimate how many decoder layers fit in free VRAM after KV-cache
+        headroom, so a model larger than VRAM spills only the tail layers to RAM
+        (mostly-fast decode, rare slow tokens) instead of forcing `-1` (every layer
+        on GPU, which OOMs on a >VRAM model) or `0` (everything on CPU).
+
+    `auto` needs `GGUF_ESTIMATED_LAYERS` = the model's decoder-layer count
+    (e.g. 40 for Qwen3-30B-A3B).
+    """
+    raw = os.getenv("GGUF_N_GPU_LAYERS", "-1")
+    if raw != "auto":
+        return int(raw)
+    layers = int(os.getenv("GGUF_ESTIMATED_LAYERS", "0"))
+    if layers <= 0:
+        raise RuntimeError(
+            "GGUF_N_GPU_LAYERS=auto requires GGUF_ESTIMATED_LAYERS set to the model's "
+            "decoder layer count (e.g. 40 for Qwen3-30B-A3B)."
+        )
+    try:
+        import torch
+        free_bytes = torch.cuda.mem_get_info()[0] if torch.cuda.is_available() else 0
+    except Exception:
+        free_bytes = 0
+    # Reserve ~15% of free VRAM for KV cache + runtime overhead per the load.
+    budget = int(free_bytes * 0.85)
+    if budget <= 0:
+        return -1
+    model_bytes = os.path.getsize(gguf_path)
+    # Crude uniform bytes/layer estimate; MoE expert layers differ in size, but
+    # this is a usable starting floor for the split. Override with
+    # GGUF_ESTIMATED_LAYERS if the result offloads too much/little.
+    bytes_per_layer = model_bytes / max(1, layers)
+    n = int(budget / bytes_per_layer) if bytes_per_layer > 0 else layers
+    n = max(0, min(n, layers))
+    config.log.info("GGUF auto split: free=%dMiB -> n_gpu_layers=%d/%d (model=%dMiB)",
+                    free_bytes // (1024 * 1024), n, layers, model_bytes // (1024 * 1024))
+    return n
+
+
 def load_gguf(model_name: str, gguf_path: str) -> None:
     if not config.llama_cpp_available:
         raise RuntimeError("llama-cpp-python is not installed. Install: pip install llama-cpp-python")
     if not os.path.isfile(gguf_path):
         raise RuntimeError(f"GGUF file not found: {gguf_path}")
 
-    n_gpu_layers = int(os.getenv("GGUF_N_GPU_LAYERS", "-1"))  # -1 offloads all layers to GPU
+    n_gpu_layers = _resolve_gpu_layers(gguf_path)
     n_ctx = int(os.getenv("GGUF_N_CTX", "4096"))
     # Prompt-processing batch size. Benchmarked on Qwen3-30B-A3B Q2_K (4090 16GB,
     # this llama-cpp-python build): 512 -> 126, 1024 -> 146, 2048 -> 137 t/s.
     # 1024 is the sweet spot and the default.
     n_batch = int(os.getenv("GGUF_N_BATCH", "1024"))
-    config.log.info("Loading GGUF with llama-cpp-python: %s (n_gpu_layers=%s, n_ctx=%s, n_batch=%s)",
-                    gguf_path, n_gpu_layers, n_ctx, n_batch)
+    # Multi-GPU split ratio (future 2x/4x 16GB rig): e.g. "0.55,0.45" across
+    # GPUs 0/1. Maps to llama.cpp `tensor_split`. GPU0 shares with any other
+    # resident workload, so leave it the smaller slice on a shared box.
+    tensor_split_raw = os.getenv("GGUF_TENSOR_SPLIT", "").strip()
+    tensor_split = None
+    if tensor_split_raw:
+        try:
+            tensor_split = [float(x) for x in tensor_split_raw.split(",") if x.strip()]
+            if not tensor_split:
+                tensor_split = None
+        except ValueError:
+            config.log.warning("Ignoring invalid GGUF_TENSOR_SPLIT=%r (expected comma floats)", tensor_split_raw)
+            tensor_split = None
+    config.log.info("Loading GGUF with llama-cpp-python: %s (n_gpu_layers=%s, n_ctx=%s, n_batch=%s, tensor_split=%s)",
+                    gguf_path, n_gpu_layers, n_ctx, n_batch, tensor_split)
 
     start_ns = time.time_ns()
     # Watchdog: the LlamaCpp() constructor (19GB offload on this 30B Q2) can
@@ -201,7 +257,7 @@ def load_gguf(model_name: str, gguf_path: str) -> None:
         try:
             result_box["ok"] = config.LlamaCpp(
                 model_path=gguf_path, n_gpu_layers=n_gpu_layers, n_ctx=n_ctx,
-                n_batch=n_batch, verbose=False,
+                n_batch=n_batch, tensor_split=tensor_split, verbose=False,
             )
         except BaseException as e:  # noqa: BLE001 — surface any load failure
             result_box["err"] = e
