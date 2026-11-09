@@ -206,6 +206,70 @@ class MoeServerModel:
             return self._stream(body)
         return self._complete(body)
 
+    def create_chat_completion(self, **kwargs: Any) -> Any:
+        """llama-cpp-python-compatible chat completion entry point.
+
+        The /v1/chat/completions route (src/routes/v1.py) calls this on the model
+        object. We build the raw prompt from the OpenAI-style messages and proxy
+        to the llama-server /completion endpoint, then reshape to the OpenAI
+        contract v1.py expects:
+
+        - non-stream: dict with choices[0].message.content + usage.
+        - stream: iterator of chunks with choices[0].delta.content
+          (+ finish_reason on the last).
+
+        Native tool grammar is not implemented here: ``tools``/``tool_choice`` are
+        accepted (so callers don't crash) but ignored. v1.py's own fallback
+        parses a <tool_call>{...}</tool_call> block out of the model text, which
+        works for Qwen3.
+        """
+        messages = kwargs.get("messages") or []
+        temperature = kwargs.get("temperature", 0.7)
+        max_tokens = kwargs.get("max_tokens") or kwargs.get("n_predict") or 512
+        stream = bool(kwargs.get("stream", False))
+        self.ensure_ready()
+        # Build the prompt using the same template logic as the binding backend.
+        from gguf import build_llama_cpp_prompt, detect_chat_template
+        template = detect_chat_template(self.model_path)
+        prompt_text = build_llama_cpp_prompt(list(messages), template=template)
+        stop = ["<|im_end|>"] if template == "qwen3" else ["<|user|>", "<|system|>"]
+        body: Dict[str, Any] = {
+            "prompt": prompt_text,
+            "n_predict": int(max_tokens),
+            "temperature": temperature,
+            "stream": stream,
+            "stop": stop,
+        }
+        if stream:
+            return self._stream_chat(body)
+        return self._complete_chat(body)
+
+    def _complete_chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        res = _http_json(self._base + "/completion", body)
+        text = res.get("content", "")
+        n = res.get("tokens_predicted", 0)
+        return {
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": text},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 0, "completion_tokens": n, "total_tokens": n},
+        }
+
+    def _stream_chat(self, body: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+        for i, res in enumerate(_iter_sse(self._base + "/completion", body)):
+            delta = res.get("content", "")
+            chunk: Dict[str, Any] = {
+                "choices": [{"index": 0, "delta": {"content": delta}}],
+            }
+            if res.get("stop"):
+                chunk["choices"][0]["finish_reason"] = "stop"
+            yield chunk
+        if i == 0:  # final empty chunk with finish reason when nothing streamed
+            yield {"choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "stop"}]}
+            return
+
     def _complete(self, body: Dict[str, Any]) -> Dict[str, Any]:
         res = _http_json(self._base + "/completion", body)
         text = res.get("content", "")

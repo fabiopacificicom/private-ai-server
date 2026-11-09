@@ -103,3 +103,51 @@ def test_stream_maps_deltas(monkeypatch, tmp_path):
 def test_http_health_refuses_unreachable():
     # No server is listening on this loopback port; must be False, not throw.
     assert moe_server._http_health("http://127.0.0.1:9/health", timeout=0.5) is False
+
+
+def test_create_chat_completion_nonstream(monkeypatch, tmp_path):
+    """create_chat_completion (v1 route) builds a prompt and reshapes to OpenAI."""
+    fake_bin = tmp_path / "llama-server"
+    fake_bin.write_text("#!/bin/sh\n")
+    m = moe_server.MoeServerModel("/models/qwen3-30b-a3b.gguf", binary=str(fake_bin))
+    m._proc = type("P", (), {"poll": staticmethod(lambda: None)})()  # pretend running
+    m._port = 1
+    m._base = "http://127.0.0.1:1"
+
+    captured = {}
+
+    def fake_http_json(url, body, timeout=120.0):
+        captured.update(body=body)
+        return {"content": " hi", "tokens_predicted": 5}
+
+    monkeypatch.setattr(moe_server, "_http_json", fake_http_json)
+    out = m.create_chat_completion(
+        messages=[{"role": "user", "content": "hello"}],
+        temperature=0.5, max_tokens=20, stream=False,
+    )
+    assert out["choices"][0]["message"]["content"] == " hi"
+    assert out["usage"]["completion_tokens"] == 5
+    # qwen3 prompt template should be applied (im_start/im_end)
+    assert "<|im_start|>" in captured["body"]["prompt"]
+
+
+def test_create_chat_completion_stream(monkeypatch, tmp_path):
+    fake_bin = tmp_path / "llama-server"
+    fake_bin.write_text("#!/bin/sh\n")
+    m = moe_server.MoeServerModel("/models/qwen3-30b-a3b.gguf", binary=str(fake_bin))
+    m._proc = object()
+    m._port = 1
+    m._base = "http://127.0.0.1:1"
+
+    def fake_iter(url, body, timeout=600.0):
+        yield {"content": "a"}
+        yield {"content": "b", "stop": True}
+
+    monkeypatch.setattr(moe_server, "_iter_sse", fake_iter)
+    chunks = list(m.create_chat_completion(
+        messages=[{"role": "user", "content": "hi"}], stream=True,
+    ))
+    # first chunk: delta only; final chunk: finish_reason stop
+    assert chunks[0]["choices"][0]["delta"]["content"] == "a"
+    assert chunks[1]["choices"][0]["delta"]["content"] == "b"
+    assert chunks[1]["choices"][0]["finish_reason"] == "stop"
