@@ -196,10 +196,31 @@ def _looks_like_local_path(name: str) -> bool:
     return False
 
 
+def _prefer_best_quant_file(local_path: str) -> str:
+    """Upgrade a resolved GGUF path to the highest-quality quant if the
+    directory holds several quants (manifest may pin Q2_K; user rejected Q2_K —
+    the MoE cache targets Q4_K_M). If the path is a dir, pick best; if a file,
+    scan its dir for better siblings."""
+    try:
+        from moe_server import pick_best_gguf
+        if os.path.isdir(local_path):
+            cands = [os.path.join(local_path, f) for f in os.listdir(local_path)
+                     if f.lower().endswith(".gguf")]
+        else:
+            d = os.path.dirname(local_path)
+            cands = [os.path.join(d, f) for f in os.listdir(d)
+                     if f.lower().endswith(".gguf")]
+        if cands:
+            return pick_best_gguf(cands)
+    except Exception:
+        config.log.debug("prefer-best-quant fallback to given path", exc_info=True)
+    return local_path
+
+
 def _resolve_local_path(model_name: str) -> Optional[str]:
     local_path = state.model_meta.get(model_name, {}).get("local_path")
     if local_path:
-        return local_path
+        return _prefer_best_quant_file(local_path)
 
     # Try HF hub resolution first (works when HF_HOME matches the cache location)
     if config.hf_hub_available and config.snapshot_download is not None:
