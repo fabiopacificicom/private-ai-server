@@ -498,13 +498,18 @@ def load_model(model_name: str) -> None:
     # so GGUF models fell through to the Transformers path and failed on the
     # missing config.json. Resolve the file and mark the backend explicitly.
     if os.path.isdir(local_path):
+        # Resolve a snapshot directory to the best .gguf file inside it. Prefer
+        # the highest-quality quant, not the first file alphabetically (Q2_K
+        # sorts before Q4_K_M but is the lower-quality fallback the user
+        # rejected — the MoE expert cache runs Q4_K_M).
+        from moe_server import pick_best_gguf
         gguf_candidates = [
             os.path.join(local_path, f)
-            for f in sorted(os.listdir(local_path))
+            for f in os.listdir(local_path)
             if f.lower().endswith(".gguf")
         ]
         if gguf_candidates:
-            local_path = gguf_candidates[0]
+            local_path = pick_best_gguf(gguf_candidates)
             state.model_meta[model_name] = {
                 **state.model_meta.get(model_name, {}),
                 "local_path": local_path,

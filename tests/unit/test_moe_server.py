@@ -11,6 +11,7 @@ collection on this box. Pure-Python: no real model or server is spawned.
 """
 
 import pytest
+import sys
 
 import moe_server
 
@@ -109,6 +110,13 @@ def test_create_chat_completion_nonstream(monkeypatch, tmp_path):
     """create_chat_completion (v1 route) builds a prompt and reshapes to OpenAI."""
     fake_bin = tmp_path / "llama-server"
     fake_bin.write_text("#!/bin/sh\n")
+    import types
+    fake_gguf = types.ModuleType("gguf")
+    fake_gguf.build_llama_cpp_prompt = lambda messages, template="generic": (
+        "<|im_start|>" + messages[0]["content"] + "<|im_end|>\n<|im_start|>assistant\n"
+    )
+    fake_gguf.detect_chat_template = lambda *a, **k: "qwen3"
+    monkeypatch.setitem(sys.modules, "gguf", fake_gguf)
     m = moe_server.MoeServerModel("/models/qwen3-30b-a3b.gguf", binary=str(fake_bin))
     m._proc = type("P", (), {"poll": staticmethod(lambda: None)})()  # pretend running
     m._port = 1
@@ -129,13 +137,19 @@ def test_create_chat_completion_nonstream(monkeypatch, tmp_path):
     assert out["usage"]["completion_tokens"] == 5
     # qwen3 prompt template should be applied (im_start/im_end)
     assert "<|im_start|>" in captured["body"]["prompt"]
+    assert captured["body"]["stop"] == ["<|im_end|>"]
 
 
 def test_create_chat_completion_stream(monkeypatch, tmp_path):
+    import types
+    fake_gguf = types.ModuleType("gguf")
+    fake_gguf.build_llama_cpp_prompt = lambda messages, template="generic": "prompt"
+    fake_gguf.detect_chat_template = lambda *a, **k: "qwen3"
+    monkeypatch.setitem(sys.modules, "gguf", fake_gguf)
     fake_bin = tmp_path / "llama-server"
     fake_bin.write_text("#!/bin/sh\n")
     m = moe_server.MoeServerModel("/models/qwen3-30b-a3b.gguf", binary=str(fake_bin))
-    m._proc = object()
+    m._proc = type("P", (), {"poll": staticmethod(lambda: None)})()
     m._port = 1
     m._base = "http://127.0.0.1:1"
 
@@ -151,3 +165,23 @@ def test_create_chat_completion_stream(monkeypatch, tmp_path):
     assert chunks[0]["choices"][0]["delta"]["content"] == "a"
     assert chunks[1]["choices"][0]["delta"]["content"] == "b"
     assert chunks[1]["choices"][0]["finish_reason"] == "stop"
+
+
+# ---------------------------------------------------------------------------
+# GGUF quant selection
+# ---------------------------------------------------------------------------
+
+
+def test_pick_best_gguf_prefers_higher_quant():
+    """Q4_K_M must be chosen over Q2_K when both are present (user rejected Q2_K)."""
+    paths = [
+        "/snap/Qwen3-30B-A3B-Q2_K.gguf",
+        "/snap/Qwen3-30B-A3B-Q4_K_M.gguf",
+    ]
+    assert moe_server.pick_best_gguf(paths).endswith("Q4_K_M.gguf")
+
+
+def test_pick_best_gguf_deterministic_tiebreak():
+    a = "/snap/a-Q4_K_M.gguf"
+    b = "/snap/b-Q4_K_M.gguf"
+    assert moe_server.pick_best_gguf([b, a]) == b  # tie → lexicographic max

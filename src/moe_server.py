@@ -60,6 +60,27 @@ def _default_binary() -> Optional[str]:
     return found
 
 
+# Known GGUF quantizations, ordered by (ascending) quality. Used to pick the
+# best file when a snapshot dir holds several quants: the plain alphabetical
+# first-file rule wrongly chose Q2_K over Q4_K_M (Q2_K < Q4_K_M), and Q2_K is
+# the lower-quality fallback the user rejected — the MoE expert cache runs
+# Q4_K_M.
+_QUANT_RANK = ["i1", "iq1", "iq2", "q2", "q3", "iq3", "q4", "iq4", "q5", "q6", "q8", "f16", "f32"]
+
+
+def _quant_rank(name: str) -> int:
+    low = os.path.basename(name).lower()
+    for i, q in enumerate(_QUANT_RANK):
+        if q in low:
+            return i
+    return 0
+
+
+def pick_best_gguf(paths: List[str]) -> str:
+    """Return the highest-quality .gguf among ``paths`` (deterministic tie-break)."""
+    return max(paths, key=lambda p: (_quant_rank(p), os.path.basename(p)))
+
+
 def _http_json(url: str, body: Dict[str, Any], timeout: float = 120.0) -> Dict[str, Any]:
     """POST JSON to url, return parsed JSON response (no SSE handling here)."""
     req = urllib.request.Request(
