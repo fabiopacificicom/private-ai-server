@@ -185,3 +185,47 @@ def test_pick_best_gguf_deterministic_tiebreak():
     a = "/snap/a-Q4_K_M.gguf"
     b = "/snap/b-Q4_K_M.gguf"
     assert moe_server.pick_best_gguf([b, a]) == b  # tie → lexicographic max
+
+
+# ---------------------------------------------------------------------------
+# create_chat_completion — tool path (native OAI endpoint proxy)
+# ---------------------------------------------------------------------------
+
+
+def test_create_chat_completion_tools_routes_to_oai_endpoint(monkeypatch, tmp_path):
+    """With tools present, proxy to /v1/chat/completions (pass-through, no reshape)."""
+    import types
+    fake_gguf = types.ModuleType("gguf")
+    monkeypatch.setitem(sys.modules, "gguf", fake_gguf)
+    fake_bin = tmp_path / "llama-server"
+    fake_bin.write_text("#!/bin/sh\n")
+    m = moe_server.MoeServerModel("/models/qwen3-30b-a3b.gguf", binary=str(fake_bin))
+    m._proc = type("P", (), {"poll": staticmethod(lambda: None)})()
+    m._port = 1
+
+    captured = {}
+
+    def fake_http_json(url, body, timeout=120.0):
+        captured.update(url=url, body=body)
+        return {"choices": [{"message": {"role": "assistant", "content": "",
+                                         "tool_calls": [{"id": "x1", "type": "function",
+                                                         "function": {"name": "get_weather",
+                                                                     "arguments": '{"city":"Rome"}'}}]},
+                              "finish_reason": "tool_calls"}],
+                "usage": {"completion_tokens": 12}}
+
+    monkeypatch.setattr(moe_server, "_http_json", fake_http_json)
+    tools = [{"type": "function", "function": {"name": "get_weather", "parameters": {"type": "object", "properties": {}}}}]
+    out = m.create_chat_completion(
+        messages=[{"role": "user", "content": "weather in Rome?"}],
+        tools=tools, tool_choice="auto", temperature=0.3, max_tokens=64, stream=False,
+    )
+    # Must hit the OAI endpoint, not the legacy /completion
+    assert captured["url"].endswith("/v1/chat/completions")
+    assert captured["body"]["tools"] == tools
+    assert captured["body"]["max_tokens"] == 64
+    assert captured["body"]["tool_choice"] == "auto"
+    # Pass-through: structured tool_calls intact
+    tc = out["choices"][0]["message"]["tool_calls"][0]
+    assert tc["function"]["name"] == "get_weather"
+    assert out["choices"][0]["finish_reason"] == "tool_calls"

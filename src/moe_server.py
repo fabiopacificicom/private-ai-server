@@ -129,6 +129,34 @@ def _iter_sse(url: str, body: Dict[str, Any], timeout: float = 600.0) -> Iterato
                     continue
 
 
+def _iter_sse_oai(url: str, body: Dict[str, Any], timeout: float = 600.0) -> Iterator[Dict[str, Any]]:
+    """POST and stream OpenAI-format SSE from llama-server /v1/chat/completions.
+
+    OpenAI streaming emits ``data: {json}`` lines (and a final ``data: [DONE]``).
+    Each chunk carries ``choices[0].delta`` (content and/or tool_calls) and a
+    ``finish_reason`` on the last chunk — the exact contract v1.py consumes.
+    """
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        for raw in resp:
+            for line in raw.decode("utf-8", errors="replace").split("\n"):
+                line = line.strip()
+                if not line.startswith("data:"):
+                    continue
+                payload = line[len("data:"):].strip()
+                if not payload or payload == "[DONE]":
+                    continue
+                try:
+                    yield json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+
+
 class MoeServerModel:
     """Callable HTTP client around a spawned standalone llama-server."""
 
@@ -231,30 +259,49 @@ class MoeServerModel:
         """llama-cpp-python-compatible chat completion entry point.
 
         The /v1/chat/completions route (src/routes/v1.py) calls this on the model
-        object. We build the raw prompt from the OpenAI-style messages and proxy
-        to the llama-server /completion endpoint, then reshape to the OpenAI
-        contract v1.py expects:
+        object. Two paths:
 
-        - non-stream: dict with choices[0].message.content + usage.
-        - stream: iterator of chunks with choices[0].delta.content
-          (+ finish_reason on the last).
+        1. **tools present** — proxy to the child's native OpenAI
+           `/v1/chat/completions` endpoint, which applies llama.cpp's grammar
+           constraint and returns real structured ``tool_calls`` (with ``id`` and
+           JSON ``arguments``). We pass the request through as-is and return the
+           response unchanged — v1.py already consumes this exact OpenAI shape
+           (message.tool_calls / delta.tool_calls + finish_reason).
 
-        Native tool grammar is not implemented here: ``tools``/``tool_choice`` are
-        accepted (so callers don't crash) but ignored. v1.py's own fallback
-        parses a <tool_call>{...}</tool_call> block out of the model text, which
-        works for Qwen3.
+        2. **no tools** — build the raw prompt and proxy to the legacy
+           `/completion` endpoint (no tool grammar needed), reshaped to OpenAI.
+
+        Both support stream and non-stream.
         """
         messages = kwargs.get("messages") or []
+        stream = bool(kwargs.get("stream", False))
+        tools = kwargs.get("tools")
+        self.ensure_ready()
+        # Native tool calling: pass through to the OAI endpoint verbatim.
+        if tools:
+            body: Dict[str, Any] = {
+                "messages": list(messages),
+                "stream": stream,
+                "tools": list(tools),
+            }
+            if kwargs.get("temperature") is not None:
+                body["temperature"] = kwargs["temperature"]
+            if kwargs.get("max_tokens") or kwargs.get("n_predict"):
+                body["max_tokens"] = int(kwargs.get("max_tokens") or kwargs.get("n_predict"))
+            if kwargs.get("tool_choice") is not None:
+                body["tool_choice"] = kwargs["tool_choice"]
+            if stream:
+                return self._stream_chat_oai(body)
+            return self._complete_chat_oai(body)
+
         temperature = kwargs.get("temperature", 0.7)
         max_tokens = kwargs.get("max_tokens") or kwargs.get("n_predict") or 512
-        stream = bool(kwargs.get("stream", False))
-        self.ensure_ready()
         # Build the prompt using the same template logic as the binding backend.
         from gguf import build_llama_cpp_prompt, detect_chat_template
         template = detect_chat_template(self.model_path)
         prompt_text = build_llama_cpp_prompt(list(messages), template=template)
         stop = ["<|im_end|>"] if template == "qwen3" else ["<|user|>", "<|system|>"]
-        body: Dict[str, Any] = {
+        body = {
             "prompt": prompt_text,
             "n_predict": int(max_tokens),
             "temperature": temperature,
@@ -264,6 +311,13 @@ class MoeServerModel:
         if stream:
             return self._stream_chat(body)
         return self._complete_chat(body)
+
+    def _complete_chat_oai(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        return _http_json(self._base + "/v1/chat/completions", body)
+
+    def _stream_chat_oai(self, body: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+        for res in _iter_sse_oai(self._base + "/v1/chat/completions", body):
+            yield res
 
     def _complete_chat(self, body: Dict[str, Any]) -> Dict[str, Any]:
         res = _http_json(self._base + "/completion", body)
