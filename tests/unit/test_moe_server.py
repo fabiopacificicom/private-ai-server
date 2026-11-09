@@ -229,3 +229,47 @@ def test_create_chat_completion_tools_routes_to_oai_endpoint(monkeypatch, tmp_pa
     tc = out["choices"][0]["message"]["tool_calls"][0]
     assert tc["function"]["name"] == "get_weather"
     assert out["choices"][0]["finish_reason"] == "tool_calls"
+
+
+# ---------------------------------------------------------------------------
+# Pydantic/OpenAIToolCall JSON serialization (the ai_server 500 root cause)
+# ---------------------------------------------------------------------------
+
+
+class _FakeToolCall:
+    """Mimics Pydantic BaseModel .model_dump() without importing pydantic."""
+    def __init__(self, name, arguments):
+        self.id = "call_1"
+        self.type = "function"
+        self.function = type("F", (), {"name": name, "arguments": arguments})()
+
+    def model_dump(self):
+        return {
+            "id": self.id,
+            "type": self.type,
+            "function": {"name": self.function.name, "arguments": self.function.arguments},
+        }
+
+
+def test_json_serializes_pydantic_style_tool_call():
+    """EVA sends OpenAIToolCall (Pydantic) objects; wrapper must serialize them."""
+    import json as _json
+    body = {
+        "messages": [{"role": "assistant", "content": "PONG",
+                      "tool_calls": [_FakeToolCall("clip", '{"text": "PONG", "send": true}')]}],
+    }
+    # Would previously raise TypeError: not JSON serializable
+    dumped = _json.dumps(body, default=moe_server._json_default)
+    parsed = _json.loads(dumped)
+    tc = parsed["messages"][0]["tool_calls"][0]
+    assert tc["function"]["name"] == "clip"
+    assert tc["id"] == "call_1"
+
+
+def test_json_default_serializes_dataclass():
+    """Dataclass-style objects also serializable."""
+    import dataclasses, json as _json
+    @dataclasses.dataclass
+    class _D:
+        a: str = "x"
+    assert _json.dumps(_D(), default=moe_server._json_default) == '{"a": "x"}'

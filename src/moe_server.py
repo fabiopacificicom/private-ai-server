@@ -81,11 +81,36 @@ def pick_best_gguf(paths: List[str]) -> str:
     return max(paths, key=lambda p: (_quant_rank(p), os.path.basename(p)))
 
 
+def _json_default(o: Any) -> Any:
+    """JSON-encode Pydantic models / dataclasses / arbitrary objects in the body.
+
+    v1.py's ``_to_messages()`` keeps ``tool_calls`` as Pydantic ``OpenAIToolCall``
+    objects (not plain dicts). The llama-cpp-python binding accepted them natively;
+    our HTTP proxy does ``json.dumps(body)`` and crashed with
+    ``TypeError: Object of type OpenAIToolCall is not JSON serializable``.
+    """
+    if hasattr(o, "model_dump") and callable(o.model_dump):  # pydantic v2
+        try:
+            return o.model_dump()
+        except Exception:
+            pass
+    if hasattr(o, "dict") and callable(o.dict):  # pydantic v1
+        try:
+            return o.dict()
+        except Exception:
+            pass
+    if hasattr(o, "__dataclass_fields__"):
+        return {k: getattr(o, k) for k in o.__dataclass_fields__}
+    if hasattr(o, "__dict__"):
+        return {k: v for k, v in vars(o).items() if not k.startswith("_")}
+    raise TypeError(f"Object of type {o.__class__.__name__} is not JSON serializable")
+
+
 def _http_json(url: str, body: Dict[str, Any], timeout: float = 120.0) -> Dict[str, Any]:
     """POST JSON to url, return parsed JSON response (no SSE handling here)."""
     req = urllib.request.Request(
         url,
-        data=json.dumps(body).encode(),
+        data=json.dumps(body, default=_json_default).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
