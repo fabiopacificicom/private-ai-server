@@ -1,0 +1,234 @@
+"""Standalone llama-server wrapper for MoE expert-cache inference.
+
+Option-1 deployment for the validated expert cache (see
+``.specs/plans/moe-expert-offload-plan.md`` Decision UPDATE 2026-11-09):
+
+The pip ``llama-cpp-python`` binding does not expose the MoE expert-cache flags
+(``--moe-cache-mib`` / ``--moe-cache-cpu-share`` / ``-cmoe``), but the standalone
+``llama-server`` binary we built does, and it measures **26.8 t/s** generation on
+``Qwen3-30B-A3B-Q4_K_M`` vs ~12.7 t/s without the cache.
+
+This module spawns that binary as a child process, talks to its legacy
+``/completion`` endpoint over HTTP, and presents a callable object shaped like the
+llama.cpp binding so the existing chat routes (``src/routes/chat.py``) work
+unchanged:
+
+- ``llm(prompt, max_tokens=..., temperature=..., stop=[...], stream=True)``
+  yields chunks with ``choices[0].text`` deltas.
+- ``llm(prompt, max_tokens=..., temperature=..., stop=[...], stream=False)``
+  returns ``{"choices":[{"text": ...}], "usage": {"completion_tokens": n}}``.
+
+Lifecycle: the binary is spawned lazily on first call/on ``ensure_ready()`` and
+terminated by ``stop()`` (also wired to ``__del__`` so LRU eviction frees it).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Dict, Iterator, List, Optional
+
+log = logging.getLogger("ai-server.moe-server")
+
+
+def _free_port() -> int:
+    """Return a free ephemeral TCP port on loopback (race-prone but fine here)."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _default_binary() -> Optional[str]:
+    """Locate the standalone llama-server binary."""
+    env = os.getenv("LLAMA_SERVER_BIN", "").strip()
+    if env and os.path.isfile(env):
+        return env
+    for cand in (
+        "/mnt/d/llama-build/llama.cpp/build/bin/llama-server",
+        "/mnt/d/llama-build/llama.cpp/bin/llama-server",
+    ):
+        if os.path.isfile(cand):
+            return cand
+    found = shutil.which("llama-server")
+    return found
+
+
+def _http_json(url: str, body: Dict[str, Any], timeout: float = 120.0) -> Dict[str, Any]:
+    """POST JSON to url, return parsed JSON response (no SSE handling here)."""
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode())
+
+
+def _http_health(url: str, timeout: float = 5.0) -> bool:
+    try:
+        req = urllib.request.Request(url)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode()).get("status") == "ok"
+    except Exception:
+        return False
+
+
+def _iter_sse(url: str, body: Dict[str, Any], timeout: float = 600.0) -> Iterator[Dict[str, Any]]:
+    """POST and stream line-delimited SSE from llama-server /completion.
+
+    llama-server legacy streaming emits one JSON object per line, each with an
+    incremental ``content`` delta (``stop: false``) and a final ``stop: true``.
+    """
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", errors="replace").strip()
+            if not line:
+                continue
+            for chunk in line.split("\n"):
+                chunk = chunk.strip()
+                if not chunk or not chunk.startswith("{"):
+                    continue
+                try:
+                    yield json.loads(chunk)
+                except json.JSONDecodeError:
+                    continue
+
+
+class MoeServerModel:
+    """Callable HTTP client around a spawned standalone llama-server."""
+
+    def __init__(self, model_path: str, *,
+                 binary: Optional[str] = None,
+                 n_ctx: int = 4096,
+                 n_batch: int = 1024,
+                 n_threads: int = 8,
+                 n_gpu_layers: int = -1,
+                 moe_cache_mib: int = 4992,
+                 moe_cpu_share: float = 0.95,
+                 tensor_split: Optional[List[float]] = None,
+                 ready_timeout: float = 600.0) -> None:
+        self.model_path = model_path
+        self.binary = binary or _default_binary()
+        if not self.binary or not os.path.isfile(self.binary):
+            raise RuntimeError(
+                f"llama-server binary not found (set LLAMA_SERVER_BIN). Tried: {self.binary}"
+            )
+        self.n_ctx = n_ctx
+        self.n_batch = n_batch
+        self.n_threads = n_threads
+        self.n_gpu_layers = n_gpu_layers
+        self.moe_cache_mib = moe_cache_mib
+        self.moe_cpu_share = moe_cpu_share
+        self.tensor_split = tensor_split
+        self.ready_timeout = ready_timeout
+        self._proc: Optional[subprocess.Popen] = None
+        self._port: Optional[int] = None
+        self._base = ""
+
+    def _build_cmd(self) -> List[str]:
+        cmd = [
+            self.binary,
+            "-m", self.model_path,
+            "--host", "127.0.0.1",
+            "--port", str(self._port),
+            "-ngl", str(self.n_gpu_layers),
+            "-cmoe",
+            "--moe-cache-mib", str(self.moe_cache_mib),
+            "--moe-cache-cpu-share", f"{self.moe_cpu_share:.3f}",
+            "-t", str(self.n_threads),
+            "-c", str(self.n_ctx),
+            "-b", str(self.n_batch),
+            "-lv", "1",
+            "--no-webui",
+        ]
+        if self.tensor_split:
+            cmd += ["-ts", ",".join(f"{v:g}" for v in self.tensor_split)]
+        return cmd
+
+    def ensure_ready(self) -> None:
+        """Start the binary (if not running) and wait for /health."""
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        self._port = _free_port()
+        self._base = f"http://127.0.0.1:{self._port}"
+        cmd = self._build_cmd()
+        log.info("Starting llama-server (MoE expert cache): %s", " ".join(cmd))
+        self._proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=dict(os.environ, LD_LIBRARY_PATH="/usr/lib/wsl/lib"),
+        )
+        deadline = time.time() + self.ready_timeout
+        while time.time() < deadline:
+            if self._proc.poll() is not None:
+                raise RuntimeError(
+                    f"llama-server exited early (rc={self._proc.returncode}) with "
+                    f"--moe-cache-mib {self.moe_cache_mib}. Check the logs; if it is "
+                    f"OOM/crashes, reduce GGUF_MOE_CACHE_MIB or GGUF_N_GPU_LAYERS."
+                )
+            if _http_health(self._base + "/health"):
+                log.info("llama-server ready on %s", self._base)
+                return
+            time.sleep(0.5)
+        raise RuntimeError(
+            f"llama-server did not become ready within {self.ready_timeout:.0f}s. "
+            f"Check model path / memory."
+        )
+
+    def __call__(self, prompt: str, *, max_tokens: int = 128,
+                 temperature: float = 0.7, stop: Optional[List[str]] = None,
+                 stream: bool = False) -> Any:
+        self.ensure_ready()
+        body: Dict[str, Any] = {
+            "prompt": prompt,
+            "n_predict": max_tokens,
+            "temperature": temperature,
+            "stream": stream,
+        }
+        if stop:
+            body["stop"] = stop
+        if stream:
+            return self._stream(body)
+        return self._complete(body)
+
+    def _complete(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        res = _http_json(self._base + "/completion", body)
+        text = res.get("content", "")
+        n = res.get("tokens_predicted", 0)
+        return {"choices": [{"text": text}], "usage": {"completion_tokens": n}}
+
+    def _stream(self, body: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
+        for res in _iter_sse(self._base + "/completion", body):
+            delta = res.get("content", "")
+            yield {"choices": [{"text": delta}]}
+
+    def stop(self, timeout: float = 10.0) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait()
+        self._proc = None
+
+    def __del__(self) -> None:
+        try:
+            self.stop()
+        except Exception:
+            pass

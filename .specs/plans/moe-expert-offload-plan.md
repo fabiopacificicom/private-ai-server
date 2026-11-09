@@ -1,7 +1,8 @@
 # GPU + RAM Unified Memory for MoE — Expert Offload Plan
 
 **Date:** 2026-11-08
-**Status:** Layer-split IMPLEMENTED (feat/moe-layer-split); per-expert DEFERRED (see Decision)
+**Status:** Layer-split IMPLEMENTED (feat/moe-layer-split); per-expert DEFERRED (see Decision).
+**Per-expert VALIDATED (2026-11-09)** — see Decision update below.
 **Owner:** Olly (per Fabio)
 **Relation:** Extends [GGUF Support Plan](gguf-support-plan.md) — that plan adds the
 llama.cpp GGUF backend with **whole-layer** offload (`GGUF_N_GPU_LAYERS`); this plan
@@ -21,6 +22,30 @@ Refs: kernel-evolving ADR-031.
   with `--moe-cache-mib / --n-cpu-moe / --override-tensor` is available (official v0.9.0
   ships no binary assets; needs a source build) OR when the future 2x/4x rig makes it worth
   the build+integration time.
+
+## Decision UPDATE (2026-11-09 evening, Fabio: "do it", restart Eva to test)
+
+**Per-expert cache VALIDATED on the standalone binary** (build `b1-7d7f028`):
+`Qwen3-30B-A3B-Q4_K_M` with host-expert backing + GPU expert cache hits **26.8 t/s**
+generation (vs ~12.7 t/s no-cache baseline), keeping full Q4_K_M quality. Recommended
+config: `-ngl auto -cmoe --moe-cache-mib 4992 --moe-cache-cpu-share 0.95 -t 8 -c 4096`.
+Full benchmark table + root-cause (PCIe upload bottleneck fixed by `cpu-share`) in
+main-workspace `.specs/plans/gpu-moe-unified-memory-poc.md` §1b.
+
+**Integration gate for Eva/ai-server-py (NOT yet wired):** the pip `llama-cpp-python`
+binding this repo uses does NOT expose `moe_cache`/`cpu_moe` (verified this session:
+`ModuleNotFoundError` in this checkout's env; constructor only passes `n_gpu_layers`,
+`tensor_split` etc.). So Eva cannot currently use the expert cache through this repo — the
+26.8 t/s is only reachable via the **standalone `llama-server` binary**. To actually deploy:
+
+1. Build/install a `llama-cpp-python` with the expert-cache flags compiled in (recent source,
+   the flags live in `src/llama-moe-cache.cpp` / `common/arg.cpp`), OR
+2. Wrap the standalone `llama-server` binary (build `/mnt/d/llama-build/llama.cpp`
+   `bin/llama-server`) as the GGUF backend and pass `--moe-cache-mib 4992
+   --moe-cache-cpu-share 0.95 -cmoe`.
+
+Pending Fabio's restart+test of Eva — before restarting, confirm which path (1) vs (2)
+so the server is wired to the binary that actually has the cache.
 
 ## Goal
 

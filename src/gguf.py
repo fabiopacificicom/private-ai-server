@@ -216,10 +216,55 @@ def _resolve_gpu_layers(gguf_path: str) -> int:
 
 
 def load_gguf(model_name: str, gguf_path: str) -> None:
-    if not config.llama_cpp_available:
-        raise RuntimeError("llama-cpp-python is not installed. Install: pip install llama-cpp-python")
     if not os.path.isfile(gguf_path):
         raise RuntimeError(f"GGUF file not found: {gguf_path}")
+
+    # Option-1 deployment (validated 2026-11-09): route GGUF inference through the
+    # standalone llama-server binary with the MoE expert cache instead of the
+    # llama-cpp-python binding. The binding does NOT expose moe_cache/cpu_moe;
+    # the binary does (26.8 t/s on Qwen3-30B-A3B-Q4_K_M vs ~12.7 without).
+    # Enable with GGUF_MOE_SERVER=1 (or set LLAMA_SERVER_BIN).
+    if os.getenv("GGUF_MOE_SERVER", "").strip().lower() in ("1", "true", "yes"):
+        from moe_server import MoeServerModel
+        moe_cache = int(os.getenv("GGUF_MOE_CACHE_MIB", "4992"))
+        moe_share = float(os.getenv("GGUF_MOE_CPU_SHARE", "0.95"))
+        n_ctx = int(os.getenv("GGUF_N_CTX", "4096"))
+        n_batch = int(os.getenv("GGUF_N_BATCH", "1024"))
+        n_threads = int(os.getenv("GGUF_N_THREADS", "8"))
+        n_gpu_layers = _resolve_gpu_layers(gguf_path)
+        tensor_split_raw = os.getenv("GGUF_TENSOR_SPLIT", "").strip()
+        tensor_split = None
+        if tensor_split_raw:
+            try:
+                tensor_split = [float(x) for x in tensor_split_raw.split(",") if x.strip()]
+            except ValueError:
+                config.log.warning("Ignoring invalid GGUF_TENSOR_SPLIT=%r", tensor_split_raw)
+        config.log.info(
+            "Loading GGUF via standalone llama-server (MoE expert cache): mib=%s share=%s "
+            "n_gpu_layers=%s n_ctx=%s n_batch=%s threads=%s split=%s",
+            moe_cache, moe_share, n_gpu_layers, n_ctx, n_batch, n_threads, tensor_split,
+        )
+        start_ns = time.time_ns()
+        mdl = MoeServerModel(
+            gguf_path, n_ctx=n_ctx, n_batch=n_batch, n_threads=n_threads,
+            n_gpu_layers=n_gpu_layers, moe_cache_mib=moe_cache,
+            moe_cpu_share=moe_share, tensor_split=tensor_split,
+        )
+        # Warm the model now so /health reflects readiness, mirroring the binding path.
+        mdl.ensure_ready()
+        mcache.cache_model(model_name, "gguf_llama_cpp", mdl, extra_meta={
+            "load_duration_ns": time.time_ns() - start_ns,
+            "local_path": gguf_path,
+            "backend_impl": "llama_server",
+            "n_ctx": n_ctx,
+            "n_batch": n_batch,
+            "moe_cache_mib": moe_cache,
+            "moe_cpu_share": moe_share,
+        })
+        return
+
+    if not config.llama_cpp_available:
+        raise RuntimeError("llama-cpp-python is not installed. Install: pip install llama-cpp-python")
 
     n_gpu_layers = _resolve_gpu_layers(gguf_path)
     n_ctx = int(os.getenv("GGUF_N_CTX", "4096"))
