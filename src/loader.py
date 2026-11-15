@@ -469,6 +469,33 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
 # Public API
 # ---------------------------------------------------------------------------
 
+def _prepare_gguf_compat_path(model_name: str, gguf_path: str) -> str:
+    """Convert Ollama's GLM-4.7 Flash metadata for this llama.cpp runtime.
+
+    Keep Ollama's source blob immutable and cache the converted GGUF under
+    HF_HOME so subsequent model loads do not repeat the metadata rewrite.
+    """
+    if "glm-4.7-flash" not in model_name.lower():
+        return gguf_path
+
+    source_path = os.path.abspath(gguf_path)
+    cache_root = os.getenv("HF_HOME") or os.path.join(
+        os.path.expanduser("~"), ".cache", "huggingface"
+    )
+    converted_dir = os.path.join(cache_root, "private-ai-server", "converted")
+    os.makedirs(converted_dir, exist_ok=True)
+    source_name = os.path.basename(source_path)
+    if source_name.lower().endswith(".gguf"):
+        source_name = source_name[:-5]
+    converted_path = os.path.join(converted_dir, f"{source_name}.deepseek2.gguf")
+
+    if not os.path.isfile(converted_path):
+        from glm_gguf_compat import convert_glm_ollama_gguf
+        config.log.info("Converting Ollama GLM GGUF metadata for llama.cpp: %s", source_path)
+        convert_glm_ollama_gguf(source_path, converted_path)
+    return converted_path
+
+
 def load_model(model_name: str) -> None:
     mcache.gpu_cleanup()
 
@@ -510,11 +537,9 @@ def load_model(model_name: str) -> None:
             f"Model '{model_name}' not downloaded. POST /pull {{\"model\":\"{model_name}\"}}"
         )
 
-    if _try_vllm(model_name, local_path):
-        return
-
-    # Resolve a snapshot directory to the .gguf file inside it. The manifest
-    # stores the snapshot *directory* as local_path (backend=None), which
+    # Resolve GGUF snapshots before selecting a backend; local GGUF files go to
+    # llama.cpp, so don't try vLLM on them first. The manifest stores the snapshot
+    # *directory* as local_path (backend=None), which
     # neither matches the gguf_llama_cpp backend check nor ends with .gguf,
     # so GGUF models fell through to the Transformers path and failed on the
     # missing config.json. Resolve the file and mark the backend explicitly.
@@ -546,12 +571,16 @@ def load_model(model_name: str) -> None:
     # For local .gguf files, try llama-cpp first since Transformers can't read them,
     # but still surface a clear error if it fails (no Transformers fallback for GGUF).
     if is_gguf:
+        local_path = _prepare_gguf_compat_path(model_name, local_path)
         try:
             gguf_backend.load_gguf(model_name, local_path)
             return
         except Exception:
             mcache.record_failed_load(model_name)
             raise
+
+    if _try_vllm(model_name, local_path):
+        return
 
     try:
         _load_transformers(model_name, local_path, size_bytes)

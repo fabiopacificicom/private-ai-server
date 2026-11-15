@@ -140,6 +140,32 @@ class TestShouldQuantize:
         assert should_quantize("auto", False, True, 0, 40 * 10**9) is False
 
 
+def test_glm_gguf_conversion_is_cached_and_qwen_path_is_unchanged(tmp_path, monkeypatch):
+    import glm_gguf_compat
+    from loader import _prepare_gguf_compat_path
+
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    source = tmp_path / "sha256-glm-model"
+    source.write_bytes(b"original Ollama blob")
+    calls = []
+
+    def fake_convert(source_path, destination_path):
+        calls.append((source_path, destination_path))
+        with open(destination_path, "wb") as converted:
+            converted.write(b"converted GGUF")
+
+    monkeypatch.setattr(glm_gguf_compat, "convert_glm_ollama_gguf", fake_convert)
+    converted_path = _prepare_gguf_compat_path("glm-4.7-flash:latest", str(source))
+
+    assert converted_path.endswith("sha256-glm-model.deepseek2.gguf")
+    assert open(converted_path, "rb").read() == b"converted GGUF"
+    assert source.read_bytes() == b"original Ollama blob"
+    assert len(calls) == 1
+    assert _prepare_gguf_compat_path("glm-4.7-flash:latest", str(source)) == converted_path
+    assert _prepare_gguf_compat_path("Qwen3.8-Whittle-MoE", "/models/qwen.gguf") == "/models/qwen.gguf"
+    assert len(calls) == 1
+
+
 class TestKvCacheDtypeKwargs:
     """Issue #2/#5 groundwork: opt-in quantized KV-cache plumbing."""
 

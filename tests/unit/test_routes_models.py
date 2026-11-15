@@ -2,6 +2,7 @@
 Unit tests for the model scanner in routes/models.py.
 """
 
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import pytest
 
 import config
 import state
-from routes.models import get_model_scan_dirs, _resolve_snapshot_path, _discover_ollama_models
+from routes.models import get_model_scan_dirs, _resolve_snapshot_path, _discover_ollama_models, list_models
 
 
 @pytest.fixture(autouse=True)
@@ -111,3 +112,100 @@ class TestDiscoverOllamaModels:
         (manifests_dir / "latest").write_text(json.dumps({"layers": []}))
         monkeypatch.setattr(config, "OLLAMA_MODELS_DIR", str(store))
         assert _discover_ollama_models() == []
+
+
+def test_local_gguf_is_catalogued_with_native_backend(tmp_path, monkeypatch):
+    gguf_path = (
+        tmp_path / "hub" / "models--unsloth--Qwen3.8-27B-GGUF" /
+        "snapshots" / "snapshot" / "Qwen3.8-27B-Q4_K_M.gguf"
+    )
+    gguf_path.parent.mkdir(parents=True)
+    gguf_path.write_bytes(b"GGUF fixture")
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "MODELS_EXTRA_SCAN_DIRS", [])
+    monkeypatch.setattr(config, "OLLAMA_MODELS_DIR", None)
+    monkeypatch.setattr("routes.models.save_manifest", lambda: None)
+    monkeypatch.setattr("routes.models.check_services", lambda: {})
+
+    result = asyncio.run(list_models())
+    entry = next(item for item in result["models"] if item["model"] == str(gguf_path))
+
+    assert entry["backend"] == "gguf_llama_cpp"
+    assert entry["loaded"] is False
+    assert entry["local_path"] == str(gguf_path)
+    assert "native llama.cpp" in entry["description"]
+
+
+def test_glm_and_qwen_aliases_load_via_native_gguf_backend(tmp_path, monkeypatch):
+    import loader
+    import model_cache as mcache
+
+    aliases = {
+        "glm-4.7-flash:latest": str(tmp_path / "glm.gguf"),
+        "qwen3.8:latest": str(tmp_path / "qwen.gguf"),
+    }
+    for path in aliases.values():
+        Path(path).write_bytes(b"GGUF fixture")
+    state.model_meta.update({
+        name: {"backend": "gguf_llama_cpp", "local_path": path}
+        for name, path in aliases.items()
+    })
+    native_loads = []
+    compat_path = str(tmp_path / "glm.compat.gguf")
+
+    monkeypatch.setattr(state, "current_model", None)
+    monkeypatch.setattr(state, "current_model_name", None)
+    monkeypatch.setattr(loader, "_probe_model_size", lambda _name: None)
+    monkeypatch.setattr(loader, "_resolve_local_path", lambda name: aliases[name])
+    monkeypatch.setattr(
+        loader, "_prepare_gguf_compat_path",
+        lambda name, path: compat_path if name.startswith("glm-") else path,
+    )
+    monkeypatch.setattr(loader.gguf_backend, "load_gguf", lambda name, path: native_loads.append((name, path)))
+    monkeypatch.setattr(mcache, "gpu_cleanup", lambda: None)
+    monkeypatch.setattr(mcache, "in_cooldown", lambda _name: False)
+    monkeypatch.setattr(
+        loader, "_try_vllm",
+        lambda *_args: pytest.fail("GGUF aliases must not route through another backend"),
+    )
+
+    for name in aliases:
+        loader.load_model(name)
+
+    assert native_loads == [
+        ("glm-4.7-flash:latest", compat_path),
+        ("qwen3.8:latest", aliases["qwen3.8:latest"]),
+    ]
+
+
+def test_glm_and_qwen_aliases_appear_in_catalog_without_ollama_api(tmp_path, monkeypatch):
+    store = tmp_path / "ollama-store"
+    expected_paths = {}
+    for model in ("glm-4.7-flash", "qwen3.8"):
+        manifest_dir = store / "manifests" / "registry.ollama.ai" / "library" / model
+        manifest_dir.mkdir(parents=True)
+        blob_name = f"sha256-{model.replace('.', '-')}-blob"
+        blob_path = store / "blobs" / blob_name
+        blob_path.parent.mkdir(parents=True, exist_ok=True)
+        blob_path.write_bytes(b"GGUF fixture")
+        (manifest_dir / "latest").write_text(json.dumps({
+            "layers": [{
+                "mediaType": "application/vnd.ollama.image.model",
+                "digest": f"sha256:{blob_name.removeprefix('sha256-')}",
+                "size": blob_path.stat().st_size,
+            }],
+        }))
+        expected_paths[f"{model}:latest"] = str(blob_path)
+
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "empty-hf-home"))
+    monkeypatch.setattr(config, "MODELS_EXTRA_SCAN_DIRS", [])
+    monkeypatch.setattr(config, "OLLAMA_MODELS_DIR", str(store))
+    monkeypatch.setattr("routes.models.save_manifest", lambda: None)
+    monkeypatch.setattr("routes.models.check_services", lambda: {})
+
+    result = asyncio.run(list_models())
+    entries = {item["model"]: item for item in result["models"]}
+
+    for name, local_path in expected_paths.items():
+        assert entries[name]["backend"] == "gguf_llama_cpp"
+        assert entries[name]["local_path"] == local_path

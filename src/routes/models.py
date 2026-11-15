@@ -200,12 +200,11 @@ async def list_models():
                         sz = os.path.getsize(gguf_path)
                     except Exception:
                         sz = None
-                    # Surface GGUF files for visibility but mark them as un-loadable
-                    # so /chat won't try them. Transformers can't read GGUF, and the
-                    # llama-cpp-python backend may not support the model's architecture.
+                    # Register local GGUFs with the native backend. Inference goes
+                    # through this server's llama.cpp loader; no Ollama daemon/API is used.
                     models.append({
-                        "model": gguf_path, "description": "GGUF (not loadable - requires llama.cpp backend)",
-                        "loaded": False, "backend": None, "size_bytes": sz,
+                        "model": gguf_path, "description": "Local GGUF model (native llama.cpp backend)",
+                        "loaded": False, "backend": "gguf_llama_cpp", "size_bytes": sz,
                         "local_path": gguf_path, "load_duration": None,
                         "modality": classify_modality(gguf_path),
                     })
