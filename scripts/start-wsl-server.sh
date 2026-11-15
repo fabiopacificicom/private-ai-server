@@ -7,7 +7,9 @@ set -e
 cd /mnt/d/ai-server-py
 
 # Load environment variables from .env
-export $(grep -v '^#' .env | xargs)
+set -a
+source .env
+set +a
 
 # Ensure HF_HOME is set
 export HF_HOME=${HF_HOME:-/mnt/e/private-ai-server/models}

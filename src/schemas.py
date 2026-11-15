@@ -8,7 +8,7 @@ class ChatRequest(BaseModel):
     max_tokens: int = 512
     temperature: float = 0.7
     stream: bool = False
-    timeout: Optional[int] = 120
+    timeout: Optional[int] = 600
 
 
 class MultimodalMessage(BaseModel):
@@ -26,7 +26,7 @@ class MultimodalChatRequest(BaseModel):
     max_tokens: int = 512
     temperature: float = 0.7
     stream: bool = False
-    timeout: Optional[int] = 180
+    timeout: Optional[int] = 600
 
 
 # ── OpenAI-compatible chat completions (tools) ────────────────────────────────

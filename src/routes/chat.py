@@ -511,7 +511,7 @@ async def _chat_non_streaming(request: ChatRequest, model_name: str) -> dict:
     },
 )
 async def chat(request: ChatRequest):
-    timeout_s = request.timeout or 120
+    timeout_s = request.timeout or 600
     if not 1 <= timeout_s <= 600:
         raise HTTPException(status_code=400, detail="Timeout must be 1–600 seconds.")
 

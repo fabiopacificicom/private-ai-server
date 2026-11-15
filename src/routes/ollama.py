@@ -83,7 +83,7 @@ def _ollama_response(model: str, content: str, stats: Optional[Dict[str, Any]] =
 )
 async def ollama_chat(request: OllamaChatRequest):
     opts = _extract_options(request.options)
-    timeout_s = 120
+    timeout_s = 600
 
     # Build an internal ChatRequest from the Ollama payload
     chat_req = ChatRequest(
