@@ -23,7 +23,7 @@ from schemas import ChatRequest, MultimodalChatRequest
 from utils import with_timeout, gpu_cleanup_fn
 import rust_core_runtime as rrt
 from long_context import compress_messages, effective_max_context, estimate_tokens
-from scene3d import SCENE_PROMPT, parse_scene, build_glb
+from scene3d import SCENE_PROMPT, parse_scene, build_glb, save_glb
 
 router = APIRouter()
 
@@ -493,6 +493,11 @@ async def _chat_non_streaming(request: ChatRequest, model_name: str) -> dict:
 async def _chat_with_scene(request: ChatRequest) -> dict:
     """Ask the selected text model for a scene and attach the validated GLB."""
     messages = [{"role": "system", "content": SCENE_PROMPT}] + list(request.messages)
+    if "qwen3" in request.model.lower():
+        for index in range(len(messages) - 1, -1, -1):
+            if messages[index].get("role") == "user":
+                messages[index] = {**messages[index], "content": messages[index]["content"] + " /no_think"}
+                break
     scene_request = request.model_copy(update={"messages": messages, "scene_3d": False})
     result = await _chat_non_streaming(scene_request, request.model)
     try:
@@ -501,9 +506,15 @@ async def _chat_with_scene(request: ChatRequest) -> dict:
     except (ValueError, KeyError, TypeError) as exc:
         config.log.warning("Invalid 3D scene from model %s: %s", request.model, exc)
         raise HTTPException(status_code=502, detail=f"Model returned an invalid 3D scene: {exc}") from exc
+    try:
+        asset_id = await asyncio.to_thread(save_glb, glb)
+    except OSError as exc:
+        config.log.exception("Could not save 3D scene for model %s", request.model)
+        raise HTTPException(status_code=500, detail="Could not save generated 3D scene.") from exc
     result["message"]["content"] = scene["message"]
     result["assets"] = [{"type": "model", "format": "glb", "mime_type": "model/gltf-binary",
-                         "encoding": "base64", "data": base64.b64encode(glb).decode("ascii")}]
+                         "encoding": "base64", "id": asset_id,
+                         "data": base64.b64encode(glb).decode("ascii")}]
     return result
 
 

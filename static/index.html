@@ -528,6 +528,7 @@
     .sidebar .model-meta { line-height: 1.5; font-size: .78rem; }
     .model-details summary { color: var(--text-muted); cursor: pointer; font-size: .75rem; }
     .model-details .model-meta { display: block; }
+    #pullJobs .model-meta, #sceneEvaluations .model-meta { display: block; }
     .sidebar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
     .sidebar-actions .ui-button { min-height: 34px; font-size: .75rem; }
     .sidebar-actions #stopBtn { grid-column: 1 / -1; }
@@ -686,10 +687,11 @@
     .activity-grid strong { font-size: 1rem; letter-spacing: -.02em; }
     .input-row textarea:focus { box-shadow: 0 0 0 3px #8b9ed42a; }
     .mode-tab { transition: background .2s, color .2s, border-color .2s; }
-    .model-viewer { width: min(460px, 72vw); height: 300px; border-radius: .7rem; overflow: hidden; background: #1d2432; }
+    .model-viewer { width: min(460px, 100%); height: 300px; border-radius: .7rem; overflow: hidden; background: #1d2432; }
     .model-viewer canvas { display: block; width: 100%; height: 100%; touch-action: none; }
     .model-viewer canvas:focus-visible { outline: 3px solid var(--studio-accent); outline-offset: -3px; }
-    .model-viewer-message { max-width: 100%; }
+    .model-viewer-message { width: min(500px, 100%); max-width: 100%; }
+    .model-viewer-message .bubble { width: 100%; }
     .model-viewer-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .6rem; }
     @keyframes panel-enter-right {
       from { opacity: .7; transform: perspective(1200px) translateX(100%) rotateY(-7deg); }
@@ -891,6 +893,16 @@
     </div>
     <div class="activity-content">
       <div id="rightWidgetGrid" class="widget-grid" role="group" aria-label="Overview widgets">
+      <div class="dashboard-widget" data-widget="scene-evaluations" data-title="3D leaderboard">
+        <section class="activity-card">
+          <div class="activity-card-heading"><span class="activity-icon"><i data-lucide="box" aria-hidden="true"></i></span><div><h3>3D leaderboard</h3><span>Pass rate and user likes</span></div></div>
+          <div id="sceneLeaderboard" class="status-detail">Loading evaluations…</div>
+          <details class="sidebar-group" style="margin-top:.7rem" open>
+            <summary>Recent 3D evaluations</summary>
+            <div id="sceneEvaluations" class="sidebar-group-content">Loading…</div>
+          </details>
+        </section>
+      </div>
       <div class="dashboard-widget" data-widget="health" data-title="Server health">
       <section class="activity-card">
         <div class="activity-card-heading"><span class="activity-icon"><i data-lucide="activity" aria-hidden="true"></i></span><div><h3>Server health</h3><span>Current session</span></div></div>
@@ -996,7 +1008,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js"}}</script>
-  <script src="/static/app.js?v=34"></script>
+  <script src="/static/app.js?v=35"></script>
 </body>
 
 </html>

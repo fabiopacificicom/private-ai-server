@@ -26,6 +26,12 @@ def test_scene_is_encoded_as_self_contained_glb():
     assert gltf["meshes"][0]["primitives"][0]["attributes"]["POSITION"] == 0
 
 
+def test_scene_accepts_complete_qwen_thinking_prefix_only():
+    assert parse_scene("<think>\n</think>\n" + json.dumps(_scene()))["message"] == "A block"
+    with pytest.raises(ValueError):
+        parse_scene("<think>unfinished " + json.dumps(_scene()))
+
+
 @pytest.mark.parametrize("change", ["shape", "nan", "scale", "extra", "too_many"])
 def test_invalid_scene_is_rejected(change):
     scene = _scene()

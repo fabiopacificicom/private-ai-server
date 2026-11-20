@@ -24,6 +24,7 @@ from routes.ollama import router as ollama_router
 from routes.siblings import router as siblings_router
 from routes.v1 import router as v1_router
 from routes.auth import router as auth_router
+from routes.scene_evaluations import router as scene_evaluations_router
 
 # Absolute path to the static UI folder (next to this file)
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -98,11 +99,13 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 
 init_job_database("jobs.db")
+get_job_db().interrupt_scene_evaluations()
 init_auth_store(get_job_db().db_path)
 load_manifest()
 
 app.add_middleware(AuthMiddleware)
 app.include_router(auth_router)
+app.include_router(scene_evaluations_router)
 app.include_router(chat_router)
 app.include_router(models_router)
 app.include_router(jobs_router)

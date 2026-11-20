@@ -9,9 +9,13 @@ node_modules/
 models/
 bin/
 jobs.db
+jobs.db-journal
+jobs.db-wal
+jobs.db-shm
 test_jobs.db
 .vscode/
 E*
+!scripts/evaluate-3d.py
 !static/vendor/three/examples/
 !static/vendor/three/examples/jsm/exporters/
 .venv-wsl/

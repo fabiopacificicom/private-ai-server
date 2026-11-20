@@ -818,7 +818,8 @@ async function refreshModels() {
       list.forEach((m) => {
         const opt = document.createElement('option');
         opt.value = m.model;
-        opt.text = m.name;
+        const sceneScore = m['3d_score'];
+        opt.text = m.name + (sceneScore == null ? '' : ' · 3D ' + sceneScore + '/10');
         // All modalities are selectable — the active mode (Chat/Image/Audio)
         // determines how the selected model is used. Image/voice models route
         // to the sibling servers in Image/Audio mode.
@@ -1314,6 +1315,91 @@ async function show3DSample() {
   }
 }
 
+let sceneEvaluationSnapshot = '';
+let sceneEvaluationLoading = false;
+async function refreshSceneEvaluations() {
+  if (sceneEvaluationLoading || document.hidden) return;
+  const results = document.getElementById('sceneEvaluations');
+  if (results.contains(document.activeElement)) return;
+  sceneEvaluationLoading = true;
+  try {
+    const response = await fetch('/scene-evaluations');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const data = await response.json();
+    const snapshot = JSON.stringify(data);
+    if (snapshot === sceneEvaluationSnapshot) return;
+    sceneEvaluationSnapshot = snapshot;
+    const leaderboard = document.getElementById('sceneLeaderboard');
+    leaderboard.replaceChildren();
+    if (!data.leaderboard.length) leaderboard.textContent = 'No evaluated models yet.';
+    for (const entry of data.leaderboard) {
+      const line = document.createElement('div');
+      line.style.overflowWrap = 'anywhere';
+      line.textContent = entry.model + ' · ' + (entry.score == null ? 'unscored' : entry.score + '/10') +
+        ' · ' + entry.likes + ' likes';
+      leaderboard.appendChild(line);
+    }
+    results.replaceChildren();
+    if (!data.evaluations.length) results.textContent = 'No results yet.';
+    for (const item of data.evaluations) {
+      const card = document.createElement('div');
+      card.className = 'model-meta';
+      card.style.marginTop = '.5rem';
+      const title = document.createElement('strong');
+      title.textContent = item.model;
+      const status = document.createElement('div');
+      status.textContent = item.status + (item.error ? ': ' + item.error : '');
+      status.style.overflowWrap = 'anywhere';
+      const prompt = document.createElement('div');
+      prompt.textContent = item.prompt;
+      card.append(title, status, prompt);
+      if (item.status === 'succeeded') {
+        const preview = document.createElement('button');
+        preview.className = 'ui-button ui-outline ui-button-sm';
+        preview.type = 'button';
+        preview.textContent = 'View in chat';
+        preview.addEventListener('click', async () => {
+          preview.disabled = true;
+          try {
+            const asset = await fetch('/scene-evaluations/' + encodeURIComponent(item.id) + '/asset');
+            if (!asset.ok) throw new Error('HTTP ' + asset.status);
+            await add3DMessage(await asset.blob(), 'Evaluation · ' + item.model);
+          } catch (error) {
+            status.textContent = 'Preview failed: ' + error.message;
+          } finally { preview.disabled = false; }
+        });
+        const like = document.createElement('button');
+        like.className = 'ui-button ui-outline ui-button-sm';
+        like.type = 'button';
+        like.textContent = item.liked ? 'Unlike' : 'Like';
+        like.setAttribute('aria-pressed', String(Boolean(item.liked)));
+        like.addEventListener('click', async () => {
+          like.disabled = true;
+          try {
+            const response = await fetch('/scene-evaluations/' + encodeURIComponent(item.id) + '/like', {
+              method: 'PUT', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ liked: !item.liked }),
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const updated = await response.json();
+            item.liked = updated.liked;
+            like.textContent = item.liked ? 'Unlike' : 'Like';
+            like.setAttribute('aria-pressed', String(Boolean(item.liked)));
+            sceneEvaluationSnapshot = '';
+          } catch (error) {
+            status.textContent = 'Like failed: ' + error.message;
+          } finally { like.disabled = false; }
+        });
+        card.append(preview, like);
+      }
+      results.appendChild(card);
+    }
+  } catch (error) {
+    results.textContent = 'Unable to load 3D evaluations: ' + error.message;
+    sceneEvaluationSnapshot = '';
+  } finally { sceneEvaluationLoading = false; }
+}
+
 function setGenStatus(msg, isError) {
   const el = document.getElementById('generationStatus');
   if (!el) return;
@@ -1722,6 +1808,8 @@ function init() {
   refreshModels();
   refreshPullJobs();
   setInterval(refreshPullJobs, 3000);
+  refreshSceneEvaluations();
+  setInterval(refreshSceneEvaluations, 5000);
   setInterval(refreshHealth, 2000);
   refreshNodes();
   setInterval(refreshNodes, 30000);

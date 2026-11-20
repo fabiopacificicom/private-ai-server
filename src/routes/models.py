@@ -12,6 +12,7 @@ from classify import classify_modality, check_services
 import model_cache as mcache
 from loader import load_model, resolve_model_cache_path, calculate_downloaded_bytes, save_manifest
 from database import get_job_db
+from routes.scene_evaluations import scene_scores
 
 router = APIRouter()
 
@@ -232,6 +233,11 @@ async def list_models():
         config.log.exception("Error discovering Ollama models")
 
     save_manifest()
+    scores = scene_scores()
+    for model in models:
+        score = scores.get(model["model"], {})
+        model["3d_capable"] = score.get("3d_capable")
+        model["3d_score"] = score.get("score")
     return {"models": models, "services": check_services()}
 
 

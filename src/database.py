@@ -40,7 +40,24 @@ class JobDatabase:
                     preferred_quantized BOOLEAN
                 )
             ''')
+            conn.execute('''
+                CREATE TABLE IF NOT EXISTS scene_evaluations (
+                    id TEXT PRIMARY KEY, model TEXT NOT NULL, prompt TEXT NOT NULL,
+                    status TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT,
+                    error TEXT, asset_id TEXT, elapsed_ms INTEGER, scored INTEGER NOT NULL DEFAULT 0,
+                    liked INTEGER NOT NULL DEFAULT 0
+                )
+            ''')
             conn.commit()
+
+    def interrupt_scene_evaluations(self) -> int:
+        """Mark evaluations left running by a prior server process as interrupted."""
+        with sqlite3.connect(self.db_path) as conn:
+            result = conn.execute(
+                "UPDATE scene_evaluations SET status='failed', error=?, finished_at=? WHERE status='running'",
+                ("Server restarted during evaluation.", datetime.utcnow().isoformat() + "Z"),
+            )
+            return result.rowcount
     
     def create_job(self, job_data: Dict[str, Any]) -> None:
         """Insert a new job into the database."""

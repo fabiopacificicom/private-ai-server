@@ -573,10 +573,41 @@ and `stream: false`. Example:
 ```
 
 The normal response includes `message.content` plus `assets`, for example
-`[{"type":"model","format":"glb","mime_type":"model/gltf-binary","encoding":"base64","data":"..."}]`.
+`[{"type":"model","format":"glb","mime_type":"model/gltf-binary","encoding":"base64","id":"<uuid>.glb","data":"..."}]`.
 Decode `assets[0].data` from base64 and load the resulting GLB with a compatible
 viewer, such as Three.js `GLTFLoader`. The scene is limited to 64 primitives;
 streaming 3D requests return HTTP 400. Existing requests are unchanged.
+Successful generated scenes are also saved on the server in
+`%LOCALAPPDATA%\PrivateAI\3D` on Windows or
+`${XDG_DATA_HOME:-~/.local/share}/private-ai/3d` on Linux. This is the server
+user's directory, including when launched by the desktop app. The `id` is the
+saved filename; no API for retrieving or deleting saved assets is provided.
+Files are retained until the user removes them.
+
+#### Evaluate local text models
+
+The sequential runner records each result in the server database and saves
+successful GLBs in the directory above:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\evaluate-3d.py --model "Qwen/Qwen3-0.6B" --model "gpt2"
+```
+
+Omit `--model` to evaluate every discovered chat model; `--limit 3` caps the
+run, and `--prompt` changes the shared test. This may take a long time and can
+evict loaded models. For an authenticated server, set `PRIVATE_AI_API_KEY` in
+the runner's environment. Failed evaluations are retained and displayed in
+the **3D leaderboard** panel; successful results can be previewed in chat and
+liked. A like is a shared toggle for that result, not a per-user vote.
+
+The score is `10 × successful valid scenes / completed scorable attempts`.
+Load, infrastructure and storage failures are unscored. `3d_capable` is
+`null` until a scorable attempt, then true if any attempt succeeded; a score
+measures format reliability, not visual quality. `3d_capable` and `3d_score`
+are included in `/models` and `/api/tags`. Likes are reported separately.
+Evaluation results and votes persist in `jobs.db`; `GET /scene-evaluations`
+lists them, `GET /scene-evaluations/{id}/asset` retrieves a successful GLB,
+and `PUT /scene-evaluations/{id}/like` sets `{"liked":true}` or `false`.
 
 The locally shipped Three.js assets can be rebuilt with `npm install` followed
 by `npm run build:3d`; Node.js is not needed to run the server.

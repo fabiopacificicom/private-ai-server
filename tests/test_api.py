@@ -52,6 +52,7 @@ def clean_db():
     import sqlite3
     with sqlite3.connect(_tmp_db_path) as conn:
         conn.execute("DELETE FROM jobs")
+        conn.execute("DELETE FROM scene_evaluations")
         conn.commit()
     yield
 
@@ -180,10 +181,12 @@ class TestSettings:
 
 
 @pytest.mark.parametrize("endpoint", ["/chat", "/api/chat"])
-def test_opt_in_scene_appends_glb_without_changing_normal_chat(client, monkeypatch, endpoint):
+def test_opt_in_scene_appends_glb_without_changing_normal_chat(client, monkeypatch, tmp_path, endpoint):
     import base64
     import json
     import routes.chat as chat_route
+    import scene3d
+    monkeypatch.setattr(scene3d, "scene_storage_dir", lambda: tmp_path)
     scene = {"message": "A block", "objects": [
         {"shape": "box", "position": [0, 0, 0], "scale": [1, 1, 1],
          "rotation": [0, 0, 0], "color": "#abcdef"}
@@ -200,7 +203,10 @@ def test_opt_in_scene_appends_glb_without_changing_normal_chat(client, monkeypat
     assert response.status_code == 200
     result = response.json()
     assert result["message"]["content"] == "A block"
-    assert base64.b64decode(result["assets"][0]["data"]).startswith(b"glTF")
+    asset = result["assets"][0]
+    decoded = base64.b64decode(asset["data"])
+    assert decoded.startswith(b"glTF")
+    assert (tmp_path / asset["id"]).read_bytes() == decoded
     payload["stream"] = True
     assert client.post(endpoint, json=payload).status_code == 400
 
@@ -216,6 +222,62 @@ def test_invalid_scene_is_reported_as_error(client, monkeypatch):
                                           "scene_3d": True})
     assert response.status_code == 502
     assert "invalid 3D scene" in response.json()["detail"]
+
+
+def test_scene_persistence_failure_is_reported(client, monkeypatch):
+    import json
+    import routes.chat as chat_route
+
+    async def completion(request, model_name):
+        return {"message": {"content": json.dumps({"message": "box", "objects": [
+            {"shape": "box", "position": [0, 0, 0], "scale": [1, 1, 1],
+             "rotation": [0, 0, 0], "color": "#abcdef"}]})}}
+
+    def fail_save(glb):
+        raise OSError("disk unavailable")
+
+    monkeypatch.setattr(chat_route, "_chat_non_streaming", completion)
+    monkeypatch.setattr(chat_route, "save_glb", fail_save)
+    response = client.post("/chat", json={"model": "test", "messages": [], "scene_3d": True})
+    assert response.status_code == 500
+    assert response.json()["detail"] == "Could not save generated 3D scene."
+
+
+def test_evaluations_score_likes_and_asset_access(client, monkeypatch, tmp_path):
+    import routes.scene_evaluations as evaluations
+    from fastapi import HTTPException
+
+    asset_id = "a" * 32 + ".glb"
+    (tmp_path / asset_id).write_bytes(b"glTF fixture")
+    monkeypatch.setattr(evaluations, "scene_storage_dir", lambda: tmp_path)
+
+    async def success(request):
+        return {"assets": [{"id": asset_id}]}
+
+    monkeypatch.setattr(evaluations, "_chat_with_scene", success)
+    payload = {"model": "test", "prompt": "A block"}
+    result = client.post("/scene-evaluations", json=payload).json()
+    assert result["status"] == "succeeded"
+    assert client.get(f"/scene-evaluations/{result['id']}/asset").content == b"glTF fixture"
+    assert client.put(f"/scene-evaluations/{result['id']}/like", json={"liked": True}).status_code == 200
+    assert client.put(f"/scene-evaluations/{result['id']}/like", json={"liked": True}).status_code == 200
+
+    async def invalid(request):
+        raise HTTPException(502, "Model returned an invalid 3D scene: invalid JSON")
+
+    monkeypatch.setattr(evaluations, "_chat_with_scene", invalid)
+    assert client.post("/scene-evaluations", json=payload).json()["status"] == "failed"
+    score = client.get("/scene-evaluations").json()["leaderboard"][0]
+    assert (score["3d_capable"], score["score"], score["attempts"], score["likes"]) == (True, 5, 2, 1)
+
+    async def load_failure(request):
+        raise HTTPException(500, "Failed to load model")
+
+    monkeypatch.setattr(evaluations, "_chat_with_scene", load_failure)
+    assert client.post("/scene-evaluations", json={"model": "bad", "prompt": "box"}).json()["status"] == "failed"
+    scores = {entry["model"]: entry for entry in client.get("/scene-evaluations").json()["leaderboard"]}
+    assert scores["bad"]["3d_capable"] is None
+    assert scores["bad"]["score"] is None
 
 
 def test_clear_cooldown_admin_validation(admin_client):

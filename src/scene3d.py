@@ -2,8 +2,12 @@
 
 import json
 import math
+import os
 import re
 import struct
+import tempfile
+import uuid
+from pathlib import Path
 from typing import Any
 
 
@@ -29,6 +33,12 @@ def parse_scene(text: str) -> dict:
     """Validate untrusted model output without executing any generated code."""
     if len(text) > 100_000:
         raise ValueError("scene output exceeds the size limit")
+    text = text.strip()
+    if text.startswith("<think>"):
+        end = text.find("</think>")
+        if end < 0:
+            raise ValueError("model returned an unfinished thinking block")
+        text = text[end + len("</think>"):].strip()
     try:
         scene = json.loads(text)
     except (ValueError, RecursionError) as exc:
@@ -126,3 +136,29 @@ def build_glb(scene: dict) -> bytes:
     length = 12 + 8 + len(encoded) + 8 + len(binary)
     return (struct.pack("<4sII", b"glTF", 2, length) + struct.pack("<I4s", len(encoded), b"JSON") +
             encoded + struct.pack("<I4s", len(binary), b"BIN\0") + binary)
+
+
+def scene_storage_dir() -> Path:
+    """Return a per-user data directory shared by desktop and server launches."""
+    if os.name == "nt":
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "PrivateAI" / "3D"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "private-ai" / "3d"
+
+
+def save_glb(glb: bytes) -> str:
+    """Persist a generated asset atomically and return its opaque filename."""
+    directory = scene_storage_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.glb"
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=directory, suffix=".tmp", delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(glb)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, directory / name)
+        return name
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()

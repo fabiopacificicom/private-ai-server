@@ -6,7 +6,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
-$python = Join--Path $root ".venv\Scripts\python.exe"
+$python = Join-Path $root ".venv\Scripts\python.exe"
 $app = Join-Path $root "app.py"
 if (-not (Test-Path -LiteralPath $python)) {
     throw "Project Python not found: $python"
@@ -27,8 +27,8 @@ if ($listeners.Count -gt 0) {
     } catch {
         throw "Cannot check server activity on port $Port; no process was stopped. $($_.Exception.Message)"
     }
-    if ($health.infer_active -or $health.downloads_active -gt 0 -or $health.downloads_queued -gt 0) {
-        throw "Server has active inference or pull jobs; wait for them before restarting."
+    if ($health.infer_active -or $health.scene_evaluation_active -or $health.downloads_active -gt 0 -or $health.downloads_queued -gt 0) {
+        throw "Server has active inference, 3D evaluations or pull jobs; wait for them before restarting."
     }
     foreach ($processId in $processIds) {
         Stop-Process -Id $processId

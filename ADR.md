@@ -187,7 +187,11 @@ The server must:
   browser; 3D model inference remains a separate service and is not yet integrated.
 - **Text-model scene tool.** An opt-in chat request asks the text model for
   bounded primitive scene data, validates it without executing code, and returns
-  a self-contained GLB asset. Image-to-3D inference remains a separate service.
+  a self-contained GLB asset persisted in the server user's local data directory.
+  Image-to-3D inference remains a separate service.
+- **Local 3D evaluations.** Sequential model evaluations and shared result likes
+  persist in SQLite. Reliability scores exclude load and infrastructure failures;
+  saved GLBs remain in the server user's application-data directory.
 - **Explicit peer visibility without distributed inference.**
   Administrators may configure local IP URLs to probe for health and display in
   the dashboard. No network scanning, credential forwarding, or workload routing

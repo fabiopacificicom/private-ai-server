@@ -10,6 +10,7 @@ import state
 from database import get_job_db
 from settings import list_settings, save_settings
 from node_discovery import parse_nodes, probe_node
+from routes.scene_evaluations import evaluation_running
 
 router = APIRouter()
 
@@ -132,6 +133,7 @@ async def health():
         "downloads_active": active,
         "downloads_queued": queued,
         "infer_active": _q.get("active"),
+        "scene_evaluation_active": evaluation_running(),
         "infer_queued": _q.get("queued"),
         "infer_active_since": _q.get("active_since"),
         "torch_version": getattr(config.torch, "__version__", None) if config.torch else None,

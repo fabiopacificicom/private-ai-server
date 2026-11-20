@@ -89,6 +89,7 @@ export async function renderGlb(container, blob) {
     viewers.delete(dispose);
   };
   viewers.add(dispose);
+  return dispose;
 }
 
 export function disposeViewers() {
