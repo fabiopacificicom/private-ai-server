@@ -124,6 +124,11 @@ class JobDatabase:
                 ''', (limit,))
             
             return [dict(row) for row in cursor.fetchall()]
+
+    def count_jobs(self, status: str) -> int:
+        """Return the full count of jobs with the given status."""
+        with sqlite3.connect(self.db_path) as conn:
+            return conn.execute("SELECT COUNT(*) FROM jobs WHERE status = ?", (status,)).fetchone()[0]
     
     def get_active_jobs(self) -> List[Dict[str, Any]]:
         """Get all jobs with status 'queued' or 'running'."""

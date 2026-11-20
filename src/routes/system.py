@@ -80,6 +80,7 @@ async def health():
     uptime = time.time() - config.server_start_time
     gpu_status = "unavailable"
     gpu_alloc_mb = gpu_reserved_mb = None
+    gpu_free_bytes = gpu_total_bytes = None
 
     if config.torch is not None and config.torch.cuda.is_available():
         try:
@@ -87,13 +88,15 @@ async def health():
             idx = config.torch.cuda.current_device() if hasattr(config.torch.cuda, "current_device") else 0
             gpu_alloc_mb = config.torch.cuda.memory_allocated(idx) / (1024**2)
             gpu_reserved_mb = config.torch.cuda.memory_reserved(idx) / (1024**2)
+            gpu_free_bytes, gpu_total_bytes = config.torch.cuda.mem_get_info(idx)
         except Exception:
             gpu_status = "error"
             config.log.exception("Error collecting GPU stats")
 
-    overall = "healthy" if (config.transformers_available or config.LLM is not None) else "degraded"
-    active = len(get_job_db().list_jobs(status_filter="running"))
-    queued = len(get_job_db().list_jobs(status_filter="queued"))
+    overall = "healthy" if (config.transformers_available or config.LLM is not None
+                            or config.llama_cpp_available) else "degraded"
+    active = get_job_db().count_jobs("running")
+    queued = get_job_db().count_jobs("queued")
 
     # Inference queue visibility (ADR-027) — is the GGUF instance busy, and how
     # many requests are waiting on the lock?
@@ -118,6 +121,8 @@ async def health():
         "gpu_status": gpu_status,
         "gpu_memory_allocated_mb": gpu_alloc_mb,
         "gpu_memory_reserved_mb": gpu_reserved_mb,
+        "gpu_memory_free_bytes": gpu_free_bytes,
+        "gpu_memory_total_bytes": gpu_total_bytes,
     }
 
 

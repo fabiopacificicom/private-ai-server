@@ -1003,23 +1003,52 @@ Issues and PRs welcome! See documentation above for development guidelines and r
 # Live monitor
 
 The settings button opens the server configuration panel. Non-secret settings
-are saved to the server's working-directory `.env` without changing the running
-process. Restart to apply them; inherited environment variables and command-line
-arguments take precedence over `.env`. The settings API is unauthenticated like
-the rest of the server: expose it only on a trusted network. Credentials are
-not available in this panel.
+are saved to the server's working-directory `server-settings.json` without changing
+the running process. Restart to apply them. Precedence is command-line arguments,
+explicit launch environment, saved settings, then `.env`. Credentials are not
+available in this panel.
 
 The theme button switches between dark and light palettes and stores the choice
 in the browser. The workspace also shows available inference backends and queue
 status.
 
+### Administrator and client keys
+
+From the server's working directory, run `python src/auth.py` locally and enter
+an administrator password twice. The password is stored as a salted scrypt hash
+in `jobs.db`. Sign in using the settings panel, then create or revoke named client
+keys and optionally enable enforcement. Keys are shown once and only their hashes
+are stored. Clients send `Authorization: Bearer <key>`. When enforcement is off,
+anonymous inference remains available; administration and monitoring always
+require an administrator session.
+
+The monitor persists request metadata, named key identity, model, full response
+latency and input/output token counts when supplied by the backend. A `?` means
+the count is unavailable, including for many streaming responses. It does not
+store prompts, response bodies, query strings, passwords or keys.
+Request history retains the most recent 10,000 entries; older entries are deleted
+and SQLite can reuse their space. The application log at `/tmp/ai-server-8005.log`
+rotates at 10 MiB with three backups. Logs redirected by an external launcher
+must be rotated separately.
+
+For remote access, terminate HTTPS at a trusted reverse proxy and restrict direct
+access to the server port. Never expose the server over plain HTTP to remote
+clients: credentials and API keys require transport encryption. Back up `jobs.db`
+to retain the administrator, keys, enforcement setting and request metrics.
+
 The chart icon next to the Stream toggle opens the logs and resources panel.
 The panel's expand button provides a full-screen log view; Escape restores or
 closes it. The GPU graph plots sampled device-wide memory usage while the panel
 is open. On mobile, the workspace menu gives access to model selection and actions.
-Live tail shows the latest 500 completed HTTP requests (method, path, status and
-time to response headers); request bodies and query strings are not recorded, and the buffer is
-cleared on restart. The panel reports device-wide CUDA memory and models resident
+The workspace keeps quick actions and model downloads in the sidebar. Server
+health and generation statistics appear in the system overview panel; drag its
+left edge or use the arrow keys on its resize handle to adjust its width. On
+smaller screens, open the overview using the header button.
+GPU memory is device-wide usage sampled every two seconds. Generation elapsed
+time updates during a request; token counts and rates are shown only when the
+backend provides them.
+Live tail shows the latest 500 persisted completed HTTP requests. The panel reports
+device-wide CUDA memory and models resident
 in this server process, with their local paths. GPU fit is an approximation based
 on disk size and free VRAM, not a guarantee of system fit. When GGUF automatic
 layer splitting and `GGUF_ESTIMATED_LAYERS` are configured, CPU layer counts are

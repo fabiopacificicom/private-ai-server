@@ -3,6 +3,7 @@ __pycache__/
 venv/
 *.pyc
 .env
+server-settings.json
 .DS_Store
 models/
 bin/

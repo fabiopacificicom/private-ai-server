@@ -112,8 +112,10 @@ The server must:
   handler, router wiring, DB + manifest init.
 - **`src/config.py`** — environment setup (`.env`), optional backend imports with
   availability flags, constants, logging config.
-- **`src/settings.py`** — validated non-secret configuration persisted to `.env`
+- **`src/settings.py`** — validated non-secret configuration persisted separately from `.env`
   for the next server launch.
+- **`src/auth.py` / `src/auth_middleware.py`** — locally provisioned administrator,
+  optional client-key enforcement and persistent request metrics.
 - **`src/state.py`** — shared mutable server state (model cache, metadata, failed loads).
 - **`src/schemas.py`** — Pydantic request models (chat, multimodal).
 - **`src/model_cache.py`** — LRU eviction, cooldown tracking, cache_model().
@@ -178,10 +180,15 @@ The server must:
   *Chosen:* a lightweight vanilla JS/CSS UI served directly by FastAPI at `/`, so
   the same server powers the browser UI and the Tauri webview with zero extra build
   tooling or deployment surface.
-- **Control-panel settings persist to `.env` and require a restart.**
+- **Control-panel settings persist separately from `.env` and require a restart.**
   Existing launch environment variables and command-line arguments retain
-  precedence; secrets are excluded from the settings API. Like the rest of the
-  server, this API has no authentication and must remain on a trusted network.
+  precedence over saved settings, which override `.env`; secrets are excluded
+  from the settings API.
+- **Administrator sessions and optional client API keys.**
+  The administrator password is provisioned locally and stored as a salted
+  password hash. Client keys are stored hashed and may be enforced for API
+  access. Request metadata is persisted in SQLite; unavailable token counts
+  remain unknown. Remote access requires a trusted HTTPS reverse proxy.
 - **Small server bootstrap + on-first-run runtime provisioning.**
   *Implicit alternative:* bundle the full torch/transformers runtime in the installer.
   *Chosen:* PyInstaller ships a ~30 MB bootstrap (heavy ML libs excluded) to stay
@@ -230,7 +237,7 @@ simpler, more resilient, and each service scales independently.
 
 ## What is NOT in scope
 
-- No authentication / multi-user access control (private, single-user server).
+- No multi-user administrator roles or tenant isolation.
 - No model training or fine-tuning.
 - No distributed / multi-node inference.
 - No automatic model download at inference time.

@@ -1,6 +1,7 @@
 import gc
 import os
 import logging
+from logging.handlers import RotatingFileHandler
 import time
 import asyncio
 from typing import Optional
@@ -27,6 +28,10 @@ def _load_local_env(path: str = ".env") -> None:
         pass
 
 
+from settings import load_saved_settings
+
+for _key, _value in load_saved_settings().items():
+    os.environ.setdefault(_key, _value)
 _load_local_env()
 
 _default_hf_home = os.getenv("HF_HOME") or os.path.join(os.path.expanduser("~"), "ai-server-models")
@@ -187,7 +192,14 @@ _root.addHandler(_handler)
 # kernel-evolving trace (2026-10-17, Fabio): mirror ALL logs to a file so
 # EVA's [raw input]/[raw response]/[critique]/[function calling] markers are
 # readable outside the launch socket. Log-only change; no behavior change.
-_file = logging.FileHandler("/tmp/ai-server-8005.log", encoding="utf-8")
+def _create_log_file_handler(path: str, max_bytes: int = 10 * 1024 * 1024,
+                             backup_count: int = 3) -> RotatingFileHandler:
+    """Keep the current server log and a bounded number of rotated files."""
+    return RotatingFileHandler(path, maxBytes=max_bytes, backupCount=backup_count,
+                               encoding="utf-8")
+
+
+_file = _create_log_file_handler("/tmp/ai-server-8005.log")
 _file.setFormatter(logging.Formatter(
     fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",

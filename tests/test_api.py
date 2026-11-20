@@ -56,6 +56,19 @@ def clean_db():
     yield
 
 
+@pytest.fixture
+def admin_client(client, monkeypatch, tmp_path):
+    import auth
+    store = auth.AuthStore(str(tmp_path / "auth.db"))
+    store.setup("long test password")
+    monkeypatch.setattr(auth, "_store", store)
+    client.headers.update({"origin": "http://testserver", "x-requested-with": "PrivateAI"})
+    assert client.post("/auth/login", json={"password": "long test password"}).status_code == 200
+    yield client
+    client.cookies.clear()
+    client.headers.pop("origin", None)
+    client.headers.pop("x-requested-with", None)
+
 # ---------------------------------------------------------------------------
 # GET /health
 # ---------------------------------------------------------------------------
@@ -91,8 +104,33 @@ class TestHealth:
         assert isinstance(data["downloads_active"], int)
         assert isinstance(data["downloads_queued"], int)
 
+    def test_health_reports_device_wide_memory(self, client, monkeypatch):
+        from types import SimpleNamespace
+        cuda = SimpleNamespace(
+            is_available=lambda: True, current_device=lambda: 0,
+            memory_allocated=lambda index: 128, memory_reserved=lambda index: 256,
+            mem_get_info=lambda index: (400, 1000),
+        )
+        monkeypatch.setattr(_app_module.config, "torch", SimpleNamespace(cuda=cuda, __version__="test"))
+        data = client.get("/health").json()
+        assert data["gpu_memory_free_bytes"] == 400
+        assert data["gpu_memory_total_bytes"] == 1000
+
+    def test_health_counts_all_queued_jobs_and_accepts_llama_backend(self, client, monkeypatch):
+        import sqlite3
+        monkeypatch.setattr(_app_module.config, "transformers_available", False)
+        monkeypatch.setattr(_app_module.config, "LLM", None)
+        monkeypatch.setattr(_app_module.config, "llama_cpp_available", True)
+        with sqlite3.connect(_tmp_db_path) as db:
+            db.executemany("INSERT INTO jobs (id, model, status, created_at) VALUES (?, ?, ?, ?)",
+                           [(f"queue-{index}", "test", "queued", "2026-01-01") for index in range(57)])
+        data = client.get("/health").json()
+        assert data["downloads_queued"] == 57
+        assert data["status"] == "healthy"
+
 class TestMonitor:
-    def test_request_log_excludes_body_query_and_monitor_polling(self, client):
+    def test_request_log_excludes_body_query_and_monitor_polling(self, admin_client):
+        client = admin_client
         _app_module.request_events.clear()
         client.post("/chat?private=secret", json={"secret": "private body"})
         first = client.get("/monitor/requests").json()["requests"]
@@ -103,7 +141,7 @@ class TestMonitor:
         assert first[0]["path"] == "/chat"
         assert "secret" not in str(first)
 
-    def test_resources_only_lists_resident_models(self, client, monkeypatch):
+    def test_resources_only_lists_resident_models(self, admin_client, monkeypatch):
         import state
         monkeypatch.setattr(state, "model_cache", {"resident": object()})
         monkeypatch.setattr(state, "model_meta", {
@@ -111,7 +149,7 @@ class TestMonitor:
             "not-resident": {"local_path": "other", "backend": "test"},
         })
         monkeypatch.setattr(_app_module.config, "torch", None)
-        response = client.get("/monitor/resources")
+        response = admin_client.get("/monitor/resources")
         assert response.status_code == 200
         assert response.json()["loaded_models"] == [{
             "model": "resident", "backend": "test", "local_path": "snapshot",
@@ -119,17 +157,24 @@ class TestMonitor:
         }]
 
 class TestSettings:
-    def test_settings_validate_and_persist(self, client, monkeypatch, tmp_path):
+    def test_settings_validate_and_persist(self, admin_client, monkeypatch, tmp_path):
         from pathlib import Path
         import routes.system as system
         import settings
         env = tmp_path / ".env"
         monkeypatch.setattr(system, "save_settings", lambda values: settings.save_settings(values, Path(env)))
-        response = client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "3"}})
+        response = admin_client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "3"}})
         assert response.status_code == 200
-        assert "MAX_CACHE_MODELS='3'" in env.read_text(encoding="utf-8")
-        response = client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "0"}})
+        import json
+        assert json.loads(env.read_text(encoding="utf-8"))["MAX_CACHE_MODELS"] == "3"
+        response = admin_client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "0"}})
         assert response.status_code == 400
+
+
+def test_clear_cooldown_admin_validation(admin_client):
+    assert admin_client.post("/debug/clear-cooldown", json={}).status_code == 400
+    response = admin_client.post("/debug/clear-cooldown", json={"model": "never-existed"})
+    assert response.status_code == 200
 
 
 # ---------------------------------------------------------------------------

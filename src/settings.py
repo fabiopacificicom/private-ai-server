@@ -1,7 +1,9 @@
-"""Validated, non-secret server settings persisted to the existing .env file."""
+"""Validated, non-secret server settings persisted independently of .env."""
 
+import json
 import os
 import re
+import shlex
 import stat
 import tempfile
 import threading
@@ -10,6 +12,7 @@ from urllib.parse import urlsplit
 
 
 _lock = threading.Lock()
+SETTINGS_FILE = Path("server-settings.json")
 
 # name: (group, default, kind, description)
 SETTINGS = {
@@ -150,14 +153,37 @@ def _read_env(path: Path) -> tuple[list[str], dict[str, str]]:
     return lines, values
 
 
-def list_settings(path: Path = Path(".env")) -> list[dict]:
+def load_saved_settings(path: Path = SETTINGS_FILE) -> dict[str, str]:
+    """Load validated persisted settings, failing explicitly on malformed data."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            values = json.load(handle)
+    except FileNotFoundError:
+        return {}
+    if not isinstance(values, dict):
+        raise ValueError("Saved server settings must be a JSON object")
+    return {name: _validate(name, value) for name, value in values.items()}
+
+
+def shell_exports() -> str:
+    """Resolve launch values before a shell sources .env."""
+    _, env_values = _read_env(Path(".env"))
+    merged = {**env_values, **load_saved_settings()}
+    for name in SETTINGS:
+        if name in os.environ:
+            merged[name] = os.environ[name]
+    return "\n".join(f"export {name}={shlex.quote(value)}" for name, value in merged.items())
+
+
+def list_settings(path: Path = SETTINGS_FILE, env_path: Path = Path(".env")) -> list[dict]:
     """Describe saved and current non-secret values without exposing URL credentials."""
     with _lock:
-        _, saved = _read_env(path)
+        _, env_values = _read_env(env_path)
+        saved = load_saved_settings(path)
     result = []
     for name, (group, default, kind, description) in SETTINGS.items():
         current = os.environ.get(name, default)
-        pending = saved.get(name, current)
+        pending = saved.get(name, env_values.get(name, current))
         if kind == "url":
             for value in (current, pending):
                 parsed = urlsplit(value)
@@ -170,13 +196,13 @@ def list_settings(path: Path = Path(".env")) -> list[dict]:
     return result
 
 
-def save_settings(changes: dict[str, str], path: Path = Path(".env")) -> None:
-    """Atomically update only requested keys while retaining unrelated .env content."""
+def save_settings(changes: dict[str, str], path: Path = SETTINGS_FILE) -> None:
+    """Atomically persist validated settings without modifying .env."""
     if not changes:
         raise ValueError("No settings provided")
     checked = {name: _validate(name, value) for name, value in changes.items()}
     with _lock:
-        lines, existing = _read_env(path)
+        existing = load_saved_settings(path)
         combined = {**{name: os.environ.get(name, SETTINGS[name][1]) for name in SETTINGS},
                     **existing, **checked}
         if combined["GGUF_N_GPU_LAYERS"] == "auto":
@@ -186,27 +212,14 @@ def save_settings(changes: dict[str, str], path: Path = Path(".env")) -> None:
                 auto_layers_valid = False
             if not auto_layers_valid:
                 raise ValueError("GGUF_ESTIMATED_LAYERS must be positive when GGUF_N_GPU_LAYERS is auto")
-        updated = []
-        found = set()
-        for line in lines:
-            key = line.strip().partition("=")[0]
-            if key in checked:
-                if key not in found:
-                    updated.append(f"{key}='{checked[key]}'\n")
-                    found.add(key)
-            else:
-                updated.append(line)
-        if updated and not updated[-1].endswith(("\n", "\r")):
-            updated[-1] += "\n"
-        for key in checked.keys() - found:
-            updated.append(f"{key}='{checked[key]}'\n")
         mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
         temporary = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="",
                                              dir=path.parent, delete=False) as handle:
                 temporary = Path(handle.name)
-                handle.writelines(updated)
+                json.dump({**existing, **checked}, handle, indent=2, ensure_ascii=False)
+                handle.write("\n")
             if mode is not None:
                 os.chmod(temporary, mode)
             os.replace(temporary, path)

@@ -12,7 +12,9 @@ import config  # noqa: F401 — env setup and backend imports run at import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
-from database import init_job_database
+from database import init_job_database, get_job_db
+from auth import init_auth_store
+from auth_middleware import AuthMiddleware
 from loader import load_manifest
 from routes.chat import router as chat_router
 from routes.models import router as models_router
@@ -21,6 +23,7 @@ from routes.system import router as system_router
 from routes.ollama import router as ollama_router
 from routes.siblings import router as siblings_router
 from routes.v1 import router as v1_router
+from routes.auth import router as auth_router
 
 # Absolute path to the static UI folder (next to this file)
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -95,8 +98,11 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 
 init_job_database("jobs.db")
+init_auth_store(get_job_db().db_path)
 load_manifest()
 
+app.add_middleware(AuthMiddleware)
+app.include_router(auth_router)
 app.include_router(chat_router)
 app.include_router(models_router)
 app.include_router(jobs_router)

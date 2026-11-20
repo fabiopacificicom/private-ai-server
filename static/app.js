@@ -11,6 +11,7 @@ let currentMode = 'chat'; // 'chat' | 'image' | 'video' | 'audio'
 const els = {
   model: document.getElementById('model'),
   modelMeta: document.getElementById('modelMeta'),
+  modelDetails: document.getElementById('modelDetails'),
   messages: document.getElementById('messages'),
   message: document.getElementById('message'),
   submit: document.getElementById('submit'),
@@ -50,7 +51,59 @@ const els = {
   const fields = document.getElementById('settingsFields');
   const save = document.getElementById('settingsSave');
   const status = document.getElementById('settingsStatus');
+  const loginBox = document.getElementById('adminLogin');
+  const loginStatus = document.getElementById('adminLoginStatus');
+  const keyOutput = document.getElementById('keyOutput');
+  const csrf = { 'X-Requested-With': 'PrivateAI' };
   let original = {};
+
+  async function adminFetch(url, options = {}) {
+    const response = await fetch(url, { ...options, headers: { ...csrf, ...(options.headers || {}) } });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || 'Request failed');
+    return body;
+  }
+
+  async function renderKeys() {
+    const [keyData, enforcement] = await Promise.all([
+      adminFetch('/auth/keys'), adminFetch('/auth/enforcement'),
+    ]);
+    document.getElementById('enforceKeys').checked = enforcement.enabled;
+    const list = document.getElementById('keyList');
+    list.replaceChildren();
+    if (!keyData.keys.length) list.textContent = 'No client keys.';
+    keyData.keys.forEach((key) => {
+      const row = document.createElement('div');
+      row.textContent = key.name + (key.revoked_at ? ' · revoked' : ' · active');
+      if (!key.revoked_at) {
+        const revoke = document.createElement('button');
+        revoke.type = 'button';
+        revoke.className = 'btn btn-outline-secondary btn-sm ms-2';
+        revoke.textContent = 'Revoke';
+        revoke.addEventListener('click', async () => {
+          try { await adminFetch('/auth/keys/' + encodeURIComponent(key.id), { method: 'DELETE' }); await renderKeys(); }
+          catch (error) { keyOutput.textContent = 'Could not revoke key: ' + error.message; }
+        });
+        row.appendChild(revoke);
+      }
+      list.appendChild(row);
+    });
+  }
+
+  async function loadAdmin() {
+    const session = await adminFetch('/auth/session');
+    loginBox.hidden = session.authenticated;
+    form.hidden = !session.authenticated;
+    if (!session.authenticated) {
+      document.getElementById('adminLoginHelp').textContent = session.configured ?
+        'Sign in as the server administrator.' :
+        'Run python src/auth.py locally in the server directory to create the administrator password.';
+      return;
+    }
+    const data = await adminFetch('/settings');
+    render(data.settings);
+    await renderKeys();
+  }
 
   function render(items) {
     fields.replaceChildren();
@@ -95,21 +148,56 @@ const els = {
     save.disabled = true;
     fields.textContent = 'Loading settings…';
     try {
-      const response = await fetch('/settings');
-      if (!response.ok) throw new Error('Settings endpoint returned ' + response.status);
-      render((await response.json()).settings);
+      await loadAdmin();
       document.getElementById('settingsClose').focus();
     } catch (error) {
-      fields.textContent = 'Could not load settings: ' + error.message;
+      loginStatus.textContent = 'Could not load settings: ' + error.message;
     }
   }
   function close() {
     panel.hidden = true;
     toggle.setAttribute('aria-expanded', 'false');
+    document.getElementById('adminPassword').value = '';
+    keyOutput.textContent = '';
     toggle.focus();
   }
   toggle.addEventListener('click', () => panel.hidden ? open() : close());
   document.getElementById('settingsClose').addEventListener('click', close);
+  document.getElementById('adminLoginForm').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const password = document.getElementById('adminPassword');
+    loginStatus.textContent = '';
+    try {
+      await adminFetch('/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: password.value }) });
+      password.value = '';
+      await loadAdmin();
+      refreshModels();
+    } catch (error) { loginStatus.textContent = 'Sign in failed: ' + error.message; }
+  });
+  document.getElementById('adminLogout').addEventListener('click', async () => {
+    try { await adminFetch('/auth/logout', { method: 'POST' }); keyOutput.textContent = ''; await loadAdmin(); refreshModels(); }
+    catch (error) { keyOutput.textContent = 'Sign out failed: ' + error.message; }
+  });
+  document.getElementById('createKey').addEventListener('click', async () => {
+    try {
+      const result = await adminFetch('/auth/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: document.getElementById('clientName').value }) });
+      keyOutput.textContent = 'Copy this key now; it will not be shown again: ' + result.key;
+      document.getElementById('clientName').value = '';
+      await renderKeys();
+    } catch (error) { keyOutput.textContent = 'Could not create key: ' + error.message; }
+  });
+  document.getElementById('enforceKeys').addEventListener('change', async (event) => {
+    try {
+      await adminFetch('/auth/enforcement', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: event.target.checked }) });
+      keyOutput.textContent = 'API key enforcement updated.';
+    } catch (error) {
+      event.target.checked = !event.target.checked;
+      keyOutput.textContent = 'Could not update enforcement: ' + error.message;
+    }
+  });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const changes = {};
@@ -121,7 +209,7 @@ const els = {
     status.textContent = 'Saving…';
     try {
       const response = await fetch('/settings', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        method: 'PUT', headers: { 'Content-Type': 'application/json', ...csrf },
         body: JSON.stringify({ values: changes }),
       });
       const body = await response.json();
@@ -183,6 +271,65 @@ const els = {
   });
 })();
 
+(function () {
+  const panel = document.getElementById('activityPanel');
+  const toggle = document.getElementById('activityToggle');
+  const handle = document.getElementById('activityResize');
+  let width = 300;
+
+  function setOpen(open) {
+    panel.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.setAttribute('aria-label', open ? 'Close activity panel' : 'Open activity panel');
+  }
+  function setWidth(value) {
+    const sidebar = document.getElementById('workspaceSidebar').getBoundingClientRect().width;
+    const max = Math.floor(Math.max(260, Math.min(480, window.innerWidth - sidebar - 320)));
+    width = Math.round(Math.max(260, Math.min(max, value)));
+    panel.style.setProperty('--activity-width', width + 'px');
+    handle.setAttribute('aria-valuemax', String(max));
+    handle.setAttribute('aria-valuenow', String(width));
+  }
+  setOpen(window.matchMedia('(min-width: 960px)').matches);
+  setWidth(width);
+  toggle.addEventListener('click', () => setOpen(panel.hidden));
+  document.getElementById('activityClose').addEventListener('click', () => {
+    setOpen(false);
+    toggle.focus();
+  });
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const startX = event.clientX;
+    const startWidth = width;
+    handle.setPointerCapture(event.pointerId);
+    function move(moveEvent) { setWidth(startWidth + startX - moveEvent.clientX); }
+    function end() {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+    }
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  });
+  handle.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      setWidth(width + (event.key === 'ArrowLeft' ? 20 : -20));
+    }
+  });
+  window.addEventListener('resize', () => setWidth(width));
+  document.getElementById('sidebarToggleBtn').addEventListener('click', () => setWidth(width));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !panel.hidden &&
+        document.getElementById('monitorPanel').hidden &&
+        document.getElementById('settingsPanel').hidden) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+})();
+
 // ------------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------------
@@ -210,6 +357,10 @@ function fmtUptime(sec) {
 
 function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
+}
+
+function updateWelcome() {
+  document.querySelector('.welcome').hidden = currentMode !== 'chat' || els.messages.childElementCount > 0;
 }
 
 // ------------------------------------------------------------------
@@ -309,8 +460,9 @@ function scrollToBottom() {
     refreshing = true;
     try {
       const requests = [fetch('/monitor/resources')];
-      if (live.checked) requests.push(fetch('/monitor/requests'));
+      if (live.checked) requests.push(fetch('/auth/requests'));
       const responses = await Promise.all(requests);
+      if (responses.some((response) => response.status === 401)) throw new Error('Sign in through Settings to view monitoring.');
       if (responses.some((response) => !response.ok)) throw new Error('Monitor request failed');
       resources = await responses[0].json();
       renderChart(resources.error ? null : resources.devices[0]);
@@ -329,8 +481,15 @@ function scrollToBottom() {
       renderFit();
       if (live.checked && responses[1]) {
         const data = await responses[1].json();
-        logs.textContent = data.requests.map((r) =>
-          r.time + ' ' + r.method + ' ' + r.path + ' ' + r.status + ' ' + r.duration_ms + ' ms').join('\n') || 'No requests yet.';
+        logs.textContent = data.requests.reverse().map((r) =>
+          new Date(r.created_at * 1000).toISOString() + ' ' +
+          (r.actor_type === 'client' ? 'Client: ' + r.client_name :
+            r.actor_type === 'admin' ? 'Administrator' : r.actor_type === 'anonymous' ? 'Anonymous' : 'Unknown identity') +
+          ' ' + r.method + ' ' + r.path + (r.method === 'GET' && r.path === '/health' ? ' [health check]' : '') +
+          ' status=' + r.status + ' latency=' + r.latency_ms + ' ms' +
+          (r.model ? ' model=' + r.model : '') + ' tokens=' +
+          (r.input_tokens == null ? '?' : r.input_tokens) + '/' +
+          (r.output_tokens == null ? '?' : r.output_tokens)).join('\n') || 'No requests yet.';
         logs.scrollTop = logs.scrollHeight;
       }
     } catch (error) {
@@ -380,12 +539,44 @@ function scrollToBottom() {
 // ------------------------------------------------------------------
 // Model list + server health
 // ------------------------------------------------------------------
+function renderHealth(health) {
+  const gpuUsed = health.gpu_memory_total_bytes - health.gpu_memory_free_bytes;
+  const hasDeviceMemory = health.gpu_memory_free_bytes != null && health.gpu_memory_total_bytes != null;
+  document.getElementById('gpuLabel').textContent = hasDeviceMemory ? 'GPU used' : 'Torch allocated';
+  els.gpuMem.textContent = hasDeviceMemory
+    ? (gpuUsed === 0 ? '0 MB' : fmtBytes(gpuUsed))
+    : health.gpu_memory_allocated_mb != null ? health.gpu_memory_allocated_mb.toFixed(0) + ' MB' : '—';
+  els.uptime.textContent = fmtUptime(health.uptime_seconds || 0);
+  document.getElementById('queueStatus').textContent =
+    'Inference: ' + (health.infer_active == null ? 'unknown' : health.infer_active ? 'active' : 'idle') +
+    ' · ' + (health.infer_queued ?? '—') + ' waiting · Downloads: ' +
+    (health.downloads_active ?? '—') + ' active / ' + (health.downloads_queued ?? '—') + ' queued';
+  els.status.textContent = (health.status || 'unknown') + ' · ' + els.modelCount.textContent + ' models';
+  els.status.className = health.status === 'healthy' ? 'badge bg-success' : 'badge bg-secondary';
+}
+
+async function refreshHealth() {
+  if (document.hidden) return;
+  try {
+    const response = await fetch('/health');
+    if (!response.ok) throw new Error('Health request failed: ' + response.status);
+    renderHealth(await response.json());
+  } catch (error) {
+    els.status.textContent = 'Health unavailable';
+    els.status.className = 'badge bg-danger';
+    els.gpuMem.textContent = '—';
+    els.uptime.textContent = '—';
+    document.getElementById('queueStatus').textContent = 'Health unavailable: ' + error.message;
+  }
+}
+
 async function refreshModels() {
   try {
     const [tagsRes, healthRes] = await Promise.all([
       fetch('/api/tags'),
       fetch('/health'),
     ]);
+    if (!tagsRes.ok || !healthRes.ok) throw new Error('Model or health request failed');
     const tags = await tagsRes.json();
     const health = await healthRes.json();
     const models = tags.models || [];
@@ -441,20 +632,11 @@ async function refreshModels() {
     if (prev) els.model.value = prev;
     els.modelCount.textContent = models.length;
 
-    els.gpuMem.textContent =
-      health.gpu_memory_allocated_mb != null
-        ? health.gpu_memory_allocated_mb.toFixed(0) + ' MB'
-        : 'CPU';
-    els.uptime.textContent = fmtUptime(health.uptime_seconds || 0);
-    document.getElementById('queueStatus').textContent =
-      'Inference: ' + (health.infer_active == null ? 'unknown' : health.infer_active ? 'active' : 'idle') +
-      ' · ' + (health.infer_queued ?? '—') + ' waiting · Downloads: ' +
-      (health.downloads_active ?? '—') + ' active / ' + (health.downloads_queued ?? '—') + ' queued';
-    els.status.textContent = (health.status || 'unknown') + ' · ' + models.length + ' models';
-    els.status.className = health.status === 'healthy' ? 'badge bg-success' : 'badge bg-secondary';
+    renderHealth(health);
     renderServices(services);
     updateModelMeta();
     fetch('/status').then((response) => {
+      if (response.status === 401) throw new Error('Sign in through Settings to view backends');
       if (!response.ok) throw new Error('Status request failed: ' + response.status);
       return response.json();
     }).then((status) => {
@@ -575,15 +757,20 @@ async function openSetupWizard() {
 function updateModelMeta() {
   const name = els.model.value;
   if (!name) {
-    els.modelMeta.style.display = 'none';
+    els.modelDetails.hidden = true;
     return;
   }
+  els.modelDetails.hidden = false;
+  els.modelMeta.textContent = 'Loading model details…';
   fetch('/models')
-    .then((r) => r.json())
+    .then((r) => {
+      if (!r.ok) throw new Error('Model details request failed');
+      return r.json();
+    })
     .then((data) => {
+      if (els.model.value !== name) return;
       const m = (data.models || []).find((x) => x.model === name);
       if (m) {
-        els.modelMeta.style.display = 'block';
         let html =
           'Backend: <b>' + (m.backend || '—') + '</b><br>' +
           'Modality: <b>' + (m.modality || 'unknown') + '</b><br>' +
@@ -596,9 +783,13 @@ function updateModelMeta() {
           html += '<br><span style="color:var(--warning)">→ Olly Voice (:8766)</span>';
         }
         els.modelMeta.innerHTML = html;
+      } else {
+        els.modelMeta.textContent = 'Model details unavailable.';
       }
     })
-    .catch(() => {});
+    .catch((error) => {
+      if (els.model.value === name) els.modelMeta.textContent = 'Could not load model details: ' + error.message;
+    });
 }
 
 // ------------------------------------------------------------------
@@ -647,6 +838,7 @@ function addMessage(role, content, stats) {
   }
 
   els.messages.appendChild(wrap);
+  updateWelcome();
   scrollToBottom();
 }
 
@@ -667,14 +859,32 @@ function removeWritingIndicator() {
 // ------------------------------------------------------------------
 // Generation stats
 // ------------------------------------------------------------------
-function setGenStats(done, evalCount, evalDurationNs, totalDurationNs) {
-  if (done) {
-    const sec = evalDurationNs / 1e9;
-    const tokPerSec = evalCount && sec > 0 ? (evalCount / sec).toFixed(1) : '—';
-    els.tokens.textContent = evalCount != null ? evalCount : '—';
-    els.tokPerSec.textContent = tokPerSec;
-    els.genTime.textContent = sec.toFixed(2) + 's';
-  }
+function setGenStats(startedAt, evalCount, evalDurationNs) {
+  if (startedAt !== genStartTime) return;
+  const evalSeconds = evalDurationNs / 1e9;
+  els.tokens.textContent = evalCount != null ? evalCount : '—';
+  els.tokPerSec.textContent = evalCount != null && evalSeconds > 0
+    ? (evalCount / evalSeconds).toFixed(1) : '—';
+  els.genTime.textContent = ((performance.now() - startedAt) / 1000).toFixed(1) + 's';
+}
+
+function startGenStats(getUsage = () => [null, 0]) {
+  const startedAt = performance.now();
+  genStartTime = startedAt;
+  document.getElementById('genState').textContent = 'Generating · elapsed time';
+  setGenStats(startedAt, null, 0);
+  const timer = setInterval(() => {
+    const [count, duration] = getUsage();
+    setGenStats(startedAt, count, duration);
+  }, 250);
+  return { startedAt, timer };
+}
+
+function finishGenStats(stats, state, evalCount = null, evalDurationNs = 0) {
+  clearInterval(stats.timer);
+  setGenStats(stats.startedAt, evalCount, evalDurationNs);
+  if (stats.startedAt === genStartTime)
+    document.getElementById('genState').textContent = state + ' · elapsed time';
 }
 
 // ------------------------------------------------------------------
@@ -708,16 +918,17 @@ async function sendChat() {
   els.message.value = '';
   addWritingIndicator();
   els.stop.disabled = false;
-  genStartTime = performance.now();
+  let evalCount = null;
+  let evalDurationNs = 0;
+  let generationState = 'Completed';
+  const stats = startGenStats(() => [evalCount, evalDurationNs]);
+  const startedAt = stats.startedAt;
 
   const payload = buildPayload(userMessage);
   abortController = new AbortController();
 
   try {
     let fullText = '';
-    let evalCount = null;
-    let evalDurationNs = 0;
-    let totalDurationNs = 0;
 
     if (payload.stream) {
       // Ollama NDJSON streaming (one JSON object per line)
@@ -743,8 +954,8 @@ async function sendChat() {
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed) continue;
-          try {
             const chunk = JSON.parse(trimmed);
+            if (chunk.error) throw new Error(chunk.error);
             // Ollama streams message.content deltas
             if (chunk.message && chunk.message.content) {
               fullText += chunk.message.content;
@@ -759,18 +970,16 @@ async function sendChat() {
               assistantBubble.querySelector('.bubble').textContent = fullText;
               scrollToBottom();
             }
-            if (chunk.done) {
-              evalCount = chunk.eval_count || chunk.prompt_eval_count || null;
-              evalDurationNs = chunk.eval_duration || 0;
-              totalDurationNs = chunk.total_duration || 0;
-            }
-          } catch (e) { /* ignore partial */ }
+            if (chunk.eval_count != null) evalCount = chunk.eval_count;
+            if (chunk.eval_duration != null) evalDurationNs = chunk.eval_duration;
+            if (chunk.eval_count != null || chunk.eval_duration != null)
+              setGenStats(startedAt, evalCount, evalDurationNs);
         }
       }
 
       // finalize the assistant message
       if (assistantBubble) {
-        const stats = '⚡ ' + (evalCount || '—') + ' tokens';
+        const stats = '⚡ ' + (evalCount ?? '—') + ' tokens';
         const meta = document.createElement('div');
         meta.className = 'meta';
         meta.textContent = stats;
@@ -778,7 +987,7 @@ async function sendChat() {
         addCopyButton(assistantBubble, fullText);
       }
       conversation.push({ role: 'assistant', content: fullText });
-      setGenStats(true, evalCount, evalDurationNs, totalDurationNs);
+      setGenStats(startedAt, evalCount, evalDurationNs);
     } else {
       // Non-streaming
       const res = await fetch('/api/chat', {
@@ -790,21 +999,23 @@ async function sendChat() {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       fullText = (data.message && data.message.content) || '';
-      evalCount = data.eval_count || null;
-      evalDurationNs = data.eval_duration || 0;
-      totalDurationNs = data.total_duration || 0;
-      addMessage('assistant', fullText, '⚡ ' + (evalCount || '—') + ' tokens');
+      evalCount = data.eval_count ?? null;
+      evalDurationNs = data.eval_duration ?? 0;
+      addMessage('assistant', fullText, '⚡ ' + (evalCount ?? '—') + ' tokens');
       conversation.push({ role: 'assistant', content: fullText });
-      setGenStats(true, evalCount, evalDurationNs, totalDurationNs);
+      setGenStats(startedAt, evalCount, evalDurationNs);
     }
   } catch (err) {
     if (err.name === 'AbortError') {
+      generationState = 'Stopped';
       addMessage('assistant', '⏹️ Generation stopped.');
     } else {
+      generationState = 'Failed';
       console.error(err);
       addMessage('assistant', 'Error: ' + err.message);
     }
   } finally {
+    finishGenStats(stats, generationState, evalCount, evalDurationNs);
     removeWritingIndicator();
     els.stop.disabled = true;
   }
@@ -878,6 +1089,8 @@ function addMediaMessage(kind, blob, url, meta) {
 async function generateImage() {
   const prompt = els.message.value.trim();
   if (!prompt) { setGenStatus('Enter a prompt for image generation.', true); return; }
+  const stats = startGenStats();
+  let generationState = 'Completed';
 
   setGenStatus('🖼️ Generating image via Open Fantasia…');
   els.submit.disabled = true;
@@ -900,10 +1113,12 @@ async function generateImage() {
     addMediaMessage('image', blob, url, saved ? 'Saved: ' + saved : '');
     setGenStatus('✅ Image generated.');
   } catch (err) {
+    generationState = 'Failed';
     console.error(err);
     setGenStatus('❌ ' + err.message, true);
     addMessage('assistant', 'Error: ' + err.message);
   } finally {
+    finishGenStats(stats, generationState);
     els.submit.disabled = false;
   }
 }
@@ -911,6 +1126,8 @@ async function generateImage() {
 async function generateVideo() {
   const prompt = els.message.value.trim();
   if (!prompt) { setGenStatus('Enter a prompt for video generation.', true); return; }
+  const stats = startGenStats();
+  let generationState = 'Completed';
 
   setGenStatus('🎬 Generating video via Open Fantasia… (this can take a few minutes)');
   els.submit.disabled = true;
@@ -933,10 +1150,12 @@ async function generateVideo() {
     addMediaMessage('video', blob, url, saved ? 'Saved: ' + saved : '');
     setGenStatus('✅ Video generated.');
   } catch (err) {
+    generationState = 'Failed';
     console.error(err);
     setGenStatus('❌ ' + err.message, true);
     addMessage('assistant', 'Error: ' + err.message);
   } finally {
+    finishGenStats(stats, generationState);
     els.submit.disabled = false;
   }
 }
@@ -944,6 +1163,8 @@ async function generateVideo() {
 async function generateAudio() {
   const text = els.message.value.trim();
   if (!text) { setGenStatus('Enter text to synthesize speech.', true); return; }
+  const stats = startGenStats();
+  let generationState = 'Completed';
 
   setGenStatus('🔊 Synthesizing speech via Olly Voice…');
   els.submit.disabled = true;
@@ -965,16 +1186,19 @@ async function generateAudio() {
     addMediaMessage('audio', blob, url, '');
     setGenStatus('✅ Audio generated.');
   } catch (err) {
+    generationState = 'Failed';
     console.error(err);
     setGenStatus('❌ ' + err.message, true);
     addMessage('assistant', 'Error: ' + err.message);
   } finally {
+    finishGenStats(stats, generationState);
     els.submit.disabled = false;
   }
 }
 
 function setMode(mode) {
   currentMode = mode;
+  updateWelcome();
   document.querySelectorAll('.mode-tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.mode === mode);
   });
@@ -1130,6 +1354,12 @@ function handleSubmit() {
 
 function init() {
   els.submit.addEventListener('click', handleSubmit);
+  document.querySelectorAll('.welcome-suggestions button').forEach((button) => {
+    button.addEventListener('click', () => {
+      els.message.value = button.dataset.prompt;
+      els.message.focus();
+    });
+  });
 
   els.message.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -1145,10 +1375,12 @@ function init() {
   document.getElementById('refreshModels').addEventListener('click', refreshModels);
   document.getElementById('clearChat').addEventListener('click', () => {
     els.messages.innerHTML = '';
+    updateWelcome();
     conversation = [];
     els.tokens.textContent = '—';
     els.tokPerSec.textContent = '—';
     els.genTime.textContent = '—';
+    document.getElementById('genState').textContent = 'Waiting for a response';
   });
   document.getElementById('pullBtn').addEventListener('click', pullModel);
   document.getElementById('pullSearchBtn').addEventListener('click', searchHub);
@@ -1170,6 +1402,7 @@ function init() {
   els.model.addEventListener('change', updateModelMeta);
 
   refreshModels();
+  setInterval(refreshHealth, 2000);
 }
 
 // Start
