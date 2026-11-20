@@ -280,7 +280,9 @@ def _try_vllm(model_name: str, local_path: str) -> bool:
             trust_remote_code=True,
             max_model_len=32768,
         )
-        mcache.cache_model(model_name, "vllm", mdl, extra_meta={"load_duration_ns": time.time_ns() - start_ns})
+        mcache.cache_model(model_name, "vllm", mdl, extra_meta={
+            "load_duration_ns": time.time_ns() - start_ns, "local_path": local_path,
+        })
         return True
     except Exception:
         config.log.exception("vLLM failed for %s, trying next backend", model_name)
@@ -459,7 +461,8 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
                                    trust_remote_code=True, local_files_only=True,
                                    token=os.environ.get("HUGGINGFACE_TOKEN"))
 
-    extra: dict = {"load_duration_ns": time.time_ns() - start_ns, "quantized": quantized}
+    extra: dict = {"load_duration_ns": time.time_ns() - start_ns, "quantized": quantized,
+                   "local_path": local_path}
     if size_bytes is not None:
         extra["size_bytes"] = size_bytes
     mcache.cache_model(model_name, "transformers_pipeline", pipe, extra_meta=extra)

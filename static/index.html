@@ -225,6 +225,23 @@
       background: var(--bg);
     }
     .chat-header h5 { margin: 0; font-weight: 600; }
+    .monitor-panel {
+      width: min(400px, 100vw); flex-shrink: 0; overflow-y: auto;
+      background: var(--bg-2); border-left: 1px solid var(--border);
+      padding: 1rem; font-size: 0.85rem;
+    }
+    .monitor-panel[hidden] { display: none; }
+    .monitor-panel h6 { margin-top: 1rem; }
+    .monitor-panel pre {
+      max-height: 260px; overflow: auto; white-space: pre-wrap;
+      overflow-wrap: anywhere; background: var(--bg); padding: 0.6rem;
+      border: 1px solid var(--border); border-radius: 0.5rem; color: var(--text);
+      font-size: 0.72rem;
+    }
+    .monitor-panel .monitor-detail { overflow-wrap: anywhere; color: var(--text-muted); }
+    @media (max-width: 800px) {
+      .monitor-panel { position: fixed; right: 0; top: 0; bottom: 0; z-index: 20; }
+    }
     .messages {
       flex: 1;
       overflow-y: auto;
@@ -340,19 +357,163 @@
       margin-top: 0.35rem;
       word-break: break-all;
     }
-    @media (max-width: 768px) { .sidebar { display: none; } .msg { max-width: 90%; } }
+    /* Workspace and monitor */
+    :root {
+      --bg: #0b101d; --bg-2: #111a2b; --bg-3: #1b2940;
+      --accent: #85b4ff; --accent-2: #b6a2ff; --text: #f0f5ff;
+      --text-muted: #b3c2d8; --border: #35465e;
+      --user-bubble: #294d91; --assistant-bubble: #172338;
+    }
+    body { min-height: 100dvh; height: 100dvh; }
+    :focus-visible { outline: 2px solid #a9ccff !important; outline-offset: 3px; }
+    .sidebar { background: linear-gradient(165deg, #162238, #101827); gap: 1.15rem; }
+    .brand-logo { background: linear-gradient(135deg, #527fff, #805de0); box-shadow: 0 8px 24px #527fff35; }
+    .sidebar .section > label { font-size: .68rem; font-weight: 700; letter-spacing: .11em; }
+    .stat, .services-panel, .model-meta { background: #101a2a; border-radius: .75rem; }
+    .form-control::placeholder, textarea::placeholder { color: #a3b3cb !important; opacity: 1; }
+    .btn-primary { background: #426ed1; color: #fff; }
+    .btn-primary:hover { background: #345cb7; }
+    .btn-outline-primary { color: #a9cbff; border-color: #789cda; }
+    .mode-tab.active { background: #345da7; border-color: #5986d5; }
+    .main, .messages { background: radial-gradient(ellipse at 55% -25%, #1b2c4a 0, #0b101d 65%); }
+    .messages:empty::before {
+      content: 'Your private workspace. Select a model and start a conversation.';
+      margin: auto; max-width: 28rem; text-align: center; color: #b3c2d8;
+      font-size: .95rem; line-height: 1.6;
+    }
+    .chat-header { background: #101827; min-height: 64px; }
+    .chat-header h5 { font-size: 1rem; letter-spacing: .01em; }
+    .input-area { background: #101827; }
+    .input-row textarea { background: #18243a; }
+    .sidebar-toggle-btn { width: 36px; height: 36px; color: #d3e2f6; }
+    .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .mobile-sidebar-btn { display: none; }
+    .mobile-sidebar-close { display: none; margin-left: auto; flex-shrink: 0; }
+    .monitor-panel {
+      width: min(440px, 100vw); padding: 0; background: #101a2a;
+      box-shadow: -20px 0 50px #0005; color: var(--text);
+    }
+    .monitor-panel.monitor-expanded { position: fixed; inset: 0; width: 100%; z-index: 1050; }
+    .monitor-header {
+      position: sticky; top: 0; z-index: 2; background: #111c2c;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: .75rem; padding: 1rem 1.2rem; border-bottom: 1px solid var(--border);
+    }
+    .monitor-kicker { color: #a8c9fb; font-size: .65rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+    .monitor-title { font-size: 1.1rem; font-weight: 700; }
+    .monitor-actions { display: flex; gap: .5rem; }
+    .monitor-body { padding: 1rem 1.2rem 1.5rem; max-width: 1500px; margin: auto; }
+    .monitor-grid { display: grid; gap: .8rem; }
+    .monitor-card { min-width: 0; background: #162338; border: 1px solid #35465e; border-radius: .85rem; padding: 1rem; }
+    .monitor-card h6 { font-size: .83rem; font-weight: 700; margin: 0 0 .65rem; color: #edf4ff; }
+    .monitor-panel .monitor-detail { color: #c1d0e4; line-height: 1.55; }
+    .monitor-card-label { display: flex; justify-content: space-between; align-items: center; gap: .5rem; }
+    .monitor-live-label { font-size: .75rem; color: #c1d0e4; display: flex; align-items: center; gap: .45rem; }
+    .monitor-live-label input { accent-color: #8ab8ff; width: 16px; height: 16px; }
+    .monitor-panel pre {
+      min-height: 180px; max-height: 260px; background: #0a1322; color: #d8e6f8;
+      padding: .8rem; font-size: .73rem; line-height: 1.65; margin: .75rem 0;
+    }
+    .monitor-expanded .monitor-panel pre { max-height: none; }
+    .monitor-expanded #monitorLogs { max-height: none; height: min(55vh, 650px); }
+    .monitor-note { font-size: .72rem; color: #b3c2d8; }
+    .gpu-chart { display: block; width: 100%; height: 110px; margin: .6rem 0 .2rem; }
+    .gpu-chart .grid { stroke: #33465e; stroke-width: 1; }
+    .gpu-chart .area { fill: url(#gpuGradient); }
+    .gpu-chart .line { fill: none; stroke: #88bcff; stroke-width: 2.5; vector-effect: non-scaling-stroke; transition: d .35s ease; }
+    .gpu-chart .point { fill: #b6dcff; stroke: #397bc9; stroke-width: 2; }
+    .gpu-chart .pulse { fill: #8cc4ff; transform-box: fill-box; transform-origin: center; animation: monitor-pulse 2s ease-out infinite; }
+    @keyframes monitor-pulse { 0% { transform: scale(.7); opacity: .8; } 100% { transform: scale(2.4); opacity: 0; } }
+    .chart-caption { display: flex; justify-content: space-between; gap: .5rem; color: #b3c2d8; font-size: .7rem; }
+    .chart-value { color: #cde2ff; font-weight: 700; }
+    @media (min-width: 900px) {
+      .monitor-expanded .monitor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .monitor-expanded .monitor-log-card { grid-column: 1 / -1; }
+    }
+    @media (max-width: 768px) {
+      .sidebar { display: none; position: fixed; inset: 0 auto 0 0; z-index: 30; width: min(300px, 88vw); box-shadow: 12px 0 40px #000a; }
+      body.mobile-sidebar-open .sidebar { display: flex; }
+      body.sidebar-collapsed.mobile-sidebar-open .sidebar { width: min(300px, 88vw); padding: 1rem; }
+      body.sidebar-collapsed.mobile-sidebar-open .sidebar .section,
+      body.sidebar-collapsed.mobile-sidebar-open .sidebar .brand-text,
+      body.sidebar-collapsed.mobile-sidebar-open .sidebar .sidebar-toggle-label { display: flex; }
+      .mobile-sidebar-btn { display: grid; flex-shrink: 0; }
+      .mobile-sidebar-close { display: grid; }
+      .monitor-panel { position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(440px, 100vw); }
+      .chat-header { padding: .65rem .75rem; gap: .5rem; }
+      .chat-header h5 { font-size: .9rem; }
+      .input-area { padding: .75rem; }
+      .mode-tabs { overflow-x: auto; }
+      .mode-tab { white-space: nowrap; }
+      .messages { padding: 1rem; }
+      .msg { max-width: 90%; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+    }
+    :root {
+      color-scheme: dark;
+      --bg: #222; --bg-2: #2b2b2b; --bg-3: #3a3a3a;
+      --text: #ededed; --text-muted: #c2c2c2; --border: #595959;
+      --accent: #a9c8ff; --accent-2: #c0adff;
+      --surface: #2d2d2d; --surface-raised: #363636; --log-bg: #1b1b1b;
+      --user-bubble: #34588b; --assistant-bubble: #353535;
+    }
+    :root[data-theme="light"] {
+      color-scheme: light;
+      --bg: #f3f4f6; --bg-2: #fff; --bg-3: #e5e7eb;
+      --text: #20242b; --text-muted: #4a5565; --border: #aab4c2;
+      --accent: #2857a1; --accent-2: #6545a0;
+      --surface: #fff; --surface-raised: #f0f2f5; --log-bg: #f8f9fb;
+      --user-bubble: #34588b; --assistant-bubble: #fff;
+    }
+    body, .main, .messages { color: var(--text); background: var(--bg); }
+    .sidebar, .chat-header, .input-area, .monitor-panel, .monitor-header { background: var(--bg-2); color: var(--text); }
+    .stat, .services-panel, .model-meta, .monitor-card { background: var(--surface-raised); border-color: var(--border); }
+    .input-row textarea { background: var(--surface); color: var(--text); }
+    .sidebar-toggle-btn, .monitor-card h6 { color: var(--text); }
+    .monitor-panel .monitor-detail, .monitor-live-label, .monitor-note, .chart-caption, .messages:empty::before { color: var(--text-muted); }
+    .monitor-kicker, .chart-value { color: var(--accent); }
+    .monitor-panel pre { background: var(--log-bg); color: var(--text); }
+    .form-control::placeholder, textarea::placeholder { color: var(--text-muted) !important; }
+    .btn-outline-primary { color: var(--accent); border-color: var(--accent); }
+    .gpu-chart .grid { stroke: var(--border); }
+    :root[data-theme="light"] .gpu-chart .line { stroke: #2857a1; }
+    :root[data-theme="light"] .btn-close-white { filter: none; }
+    .settings-panel {
+      position: fixed; inset: 0 0 0 auto; z-index: 1100; width: min(660px, 100vw);
+      overflow-y: auto; background: var(--bg-2); color: var(--text); box-shadow: -20px 0 50px #0006;
+    }
+    .settings-panel[hidden] { display: none; }
+    .settings-body { padding: 1rem 1.2rem 2rem; }
+    .settings-group { border: 1px solid var(--border); border-radius: .8rem; padding: 1rem; margin: 1rem 0; background: var(--surface-raised); }
+    .settings-group h3 { font-size: .95rem; margin: 0 0 .8rem; }
+    .setting-field { margin-top: .9rem; }
+    .setting-field label { display: block; font-size: .78rem; font-weight: 700; overflow-wrap: anywhere; }
+    .setting-field .form-control { margin: .3rem 0; }
+    .setting-help { color: var(--text-muted); font-size: .75rem; overflow-wrap: anywhere; }
+    .settings-notice { color: var(--text-muted); font-size: .8rem; line-height: 1.5; }
+    .settings-status { font-size: .8rem; color: var(--text); margin-top: .75rem; }
+    .settings-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+    .status-detail { color: var(--text-muted); font-size: .72rem; line-height: 1.5; }
+    @media (max-width: 480px) {
+      .chat-header #serverStatus { display: none; }
+      .chat-header .ms-auto > label { display: none; }
+      .chat-header .ms-auto { gap: .35rem !important; }
+    }
   </style>
 </head>
 
 <body>
   <!-- Sidebar -->
-  <aside class="sidebar">
+  <aside class="sidebar" id="workspaceSidebar" aria-label="Workspace">
     <div class="brand">
       <div class="brand-logo">◈</div>
       <div class="brand-text">
         <div class="brand-title">Private AI</div>
         <div class="brand-sub">Local inference stack</div>
       </div>
+      <button id="mobileSidebarClose" class="sidebar-toggle-btn mobile-sidebar-close" type="button" aria-label="Close workspace menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
     </div>
 
     <div class="section">
@@ -369,6 +530,8 @@
         <div class="d-flex justify-content-between"><span class="val" id="gpuMem">—</span><span class="lbl">GPU mem</span></div>
         <div class="d-flex justify-content-between mt-2"><span class="val" id="uptime">—</span><span class="lbl">Uptime</span></div>
         <div class="d-flex justify-content-between mt-2"><span class="val" id="modelCount">—</span><span class="lbl">Models</span></div>
+        <div id="queueStatus" class="status-detail mt-2">Queue status unavailable</div>
+        <div id="backendStatus" class="status-detail mt-1">Checking backends…</div>
       </div>
     </div>
 
@@ -447,13 +610,17 @@
   <!-- Main -->
   <main class="main">
     <div class="chat-header">
+      <button id="mobileSidebarToggle" class="sidebar-toggle-btn mobile-sidebar-btn" type="button" aria-label="Open workspace menu" aria-controls="workspaceSidebar" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <h5><i class="fas fa-comments me-2"></i>Chat</h5>
       <span id="serverStatus" class="badge bg-secondary">Connecting…</span>
       <div class="ms-auto d-flex align-items-center gap-2">
         <label class="small mb-0" style="color:var(--text-muted)">Stream</label>
         <div class="form-check form-switch mb-0">
-          <input class="form-check-input" type="checkbox" id="streamToggle" checked>
+          <input class="form-check-input" type="checkbox" id="streamToggle" aria-label="Stream responses" checked>
         </div>
+        <button id="monitorToggle" class="sidebar-toggle-btn" type="button" aria-label="Open monitor" aria-expanded="false" aria-controls="monitorPanel" title="Logs and resources"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 15l4-4 3 3 5-6"/></svg></button>
+        <button id="themeToggle" class="sidebar-toggle-btn" type="button" aria-label="Switch to light theme" title="Switch theme"><i class="fas fa-adjust" aria-hidden="true"></i></button>
+        <button id="settingsToggle" class="sidebar-toggle-btn" type="button" aria-label="Open settings" aria-expanded="false" aria-controls="settingsPanel" title="Server settings"><i class="fas fa-sliders" aria-hidden="true"></i></button>
       </div>
     </div>
 
@@ -468,17 +635,62 @@
       </div>
       <div class="input-row">
         <textarea id="message" placeholder="Type your message here… (Enter to send, Shift+Enter for newline)"></textarea>
-        <button id="submit" class="btn btn-primary"><i class="fas fa-paper-plane"></i></button>
+        <button id="submit" class="btn btn-primary" aria-label="Send message"><i class="fas fa-paper-plane"></i></button>
       </div>
       <div id="generationStatus" class="gen-status" style="display:none;"></div>
       <div class="input-hint" id="inputHint">Responses stream in real time. Reasoning models show their thinking.</div>
     </div>
   </main>
 
+  <aside id="monitorPanel" class="monitor-panel" aria-label="Logs and resources" hidden>
+    <div class="monitor-header">
+      <div><div class="monitor-kicker">System overview</div><div class="monitor-title">Logs &amp; resources</div></div>
+      <div class="monitor-actions">
+        <button id="monitorExpand" class="sidebar-toggle-btn" type="button" aria-label="Expand monitor" aria-pressed="false" title="Expand monitor"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+        <button id="monitorClose" class="sidebar-toggle-btn" type="button" aria-label="Close monitor"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+      </div>
+    </div>
+    <div class="monitor-body"><div class="monitor-grid">
+      <section class="monitor-card">
+        <div class="monitor-card-label"><h6>GPU memory</h6><span class="monitor-kicker">Live</span></div>
+        <div id="monitorGpu" class="monitor-detail">Loading…</div>
+        <svg id="gpuChart" class="gpu-chart" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="GPU memory usage history">
+          <defs><linearGradient id="gpuGradient" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#75b9ff" stop-opacity=".35"/><stop offset="1" stop-color="#75b9ff" stop-opacity="0"/></linearGradient></defs>
+          <path class="grid" d="M0 10H300 M0 50H300 M0 90H300"/>
+          <path id="gpuChartArea" class="area" d=""/>
+          <path id="gpuChartLine" class="line" d=""/>
+          <circle id="gpuChartPulse" class="pulse" r="4" visibility="hidden"/>
+          <circle id="gpuChartPoint" class="point" r="3" visibility="hidden"/>
+        </svg>
+        <div class="chart-caption"><span>Recent samples · ~2 sec</span><span id="gpuChartValue" class="chart-value">Awaiting data</span></div>
+      </section>
+      <section class="monitor-card"><h6>Selected model</h6><div id="monitorFit" class="monitor-detail">Select a model.</div></section>
+      <section class="monitor-card"><h6>Loaded in this server</h6><div id="monitorModels" class="monitor-detail">Loading…</div></section>
+      <section class="monitor-card monitor-log-card">
+        <div class="monitor-card-label"><h6>Incoming requests</h6><label class="monitor-live-label"><input id="monitorLive" type="checkbox" checked> Live tail</label></div>
+        <pre id="monitorLogs" aria-label="Recent requests">Loading…</pre>
+        <div class="monitor-note">Completed requests only; no request bodies or query strings.</div>
+      </section>
+    </div>
+    </div>
+  </aside>
+
+  <aside id="settingsPanel" class="settings-panel" aria-label="Server settings" hidden>
+    <div class="monitor-header">
+      <div><div class="monitor-kicker">Configuration</div><div class="monitor-title">Server settings</div></div>
+      <button id="settingsClose" class="sidebar-toggle-btn" type="button" aria-label="Close settings"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+    </div>
+    <form id="settingsForm" class="settings-body">
+      <p class="settings-notice">Changes are saved to the server's .env file and require a restart. Launch environment variables and command-line options can override saved values. Secrets are not shown or edited here.</p>
+      <div id="settingsFields"><p class="settings-notice">Loading settings…</p></div>
+      <div class="settings-actions"><button id="settingsSave" class="btn btn-primary" type="submit" disabled>Save changes</button><span id="settingsStatus" class="settings-status" role="status"></span></div>
+    </form>
+  </aside>
+
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
     integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
     crossorigin="anonymous"></script>
-  <script src="/static/app.js?v=6"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 
 </html>

@@ -1,12 +1,73 @@
 import time
+import os
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 import config
 import state
 from database import get_job_db
+from settings import list_settings, save_settings
 
 router = APIRouter()
+
+
+class SettingsUpdate(BaseModel):
+    """Non-secret environment settings to persist for the next launch."""
+
+    values: dict[str, str]
+
+
+@router.get("/settings", tags=["system"])
+async def get_settings():
+    """Return current and saved non-secret configuration values."""
+    return {"settings": list_settings()}
+
+
+@router.put("/settings", tags=["system"])
+async def update_settings(payload: SettingsUpdate):
+    """Persist validated changes without changing the running process."""
+    try:
+        save_settings(payload.values)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        config.log.exception("Could not save server settings")
+        raise HTTPException(status_code=500, detail="Could not save server settings") from exc
+    return {"message": "Settings saved. Restart the server to apply them; launch environment and command-line options may override them."}
+
+@router.get("/monitor/resources", tags=["system"])
+async def monitor_resources():
+    """Return device-wide GPU memory and models actually resident in this process."""
+    devices = []
+    error = None
+    if config.torch is not None:
+        try:
+            if config.torch.cuda.is_available():
+                for index in range(config.torch.cuda.device_count()):
+                    free, total = config.torch.cuda.mem_get_info(index)
+                    devices.append({
+                        "name": config.torch.cuda.get_device_name(index),
+                        "free_bytes": free, "total_bytes": total,
+                    })
+        except Exception as exc:
+            config.log.exception("Error collecting monitor GPU stats")
+            error = str(exc)
+    loaded = []
+    for name in list(state.model_cache):
+        meta = state.model_meta.get(name, {})
+        loaded.append({
+            "model": name, "backend": meta.get("backend"),
+            "local_path": meta.get("local_path"),
+            "n_gpu_layers": meta.get("n_gpu_layers"),
+        })
+    try:
+        estimated_layers = int(os.getenv("GGUF_ESTIMATED_LAYERS", "0"))
+    except ValueError:
+        estimated_layers = 0
+    return {"devices": devices, "error": error, "loaded_models": loaded,
+            "gguf_estimated_layers": estimated_layers if estimated_layers > 0 else None,
+            "gguf_gpu_layers": os.getenv("GGUF_N_GPU_LAYERS", "-1")}
 
 
 @router.get(

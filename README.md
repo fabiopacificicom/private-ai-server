@@ -1000,3 +1000,28 @@ Issues and PRs welcome! See documentation above for development guidelines and r
 - [Roadmap](.specs/ROADMAP.md) - What's planned
 - [Coder Guidelines](.github/instructions/coder-guidelines.instructions.md) - How to code
 - [Phase 1 Plan](.specs/plans/phase1-implementation.md) - Next steps
+# Live monitor
+
+The settings button opens the server configuration panel. Non-secret settings
+are saved to the server's working-directory `.env` without changing the running
+process. Restart to apply them; inherited environment variables and command-line
+arguments take precedence over `.env`. The settings API is unauthenticated like
+the rest of the server: expose it only on a trusted network. Credentials are
+not available in this panel.
+
+The theme button switches between dark and light palettes and stores the choice
+in the browser. The workspace also shows available inference backends and queue
+status.
+
+The chart icon next to the Stream toggle opens the logs and resources panel.
+The panel's expand button provides a full-screen log view; Escape restores or
+closes it. The GPU graph plots sampled device-wide memory usage while the panel
+is open. On mobile, the workspace menu gives access to model selection and actions.
+Live tail shows the latest 500 completed HTTP requests (method, path, status and
+time to response headers); request bodies and query strings are not recorded, and the buffer is
+cleared on restart. The panel reports device-wide CUDA memory and models resident
+in this server process, with their local paths. GPU fit is an approximation based
+on disk size and free VRAM, not a guarantee of system fit. When GGUF automatic
+layer splitting and `GGUF_ESTIMATED_LAYERS` are configured, CPU layer counts are
+estimates; otherwise placement may be unknown.
+

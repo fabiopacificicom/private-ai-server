@@ -9,6 +9,7 @@ import pytest
     ("caller_context", "env_context", "expected"),
     [("32768", "16384", "32768"), (None, "8192", "8192"), (None, None, "16384")],
 )
+@pytest.mark.skipif(os.name == "nt", reason="WSL shell test requires a Linux environment")
 def test_context_precedence(tmp_path, caller_context, env_context, expected):
     source = Path(__file__).resolve().parents[2] / "scripts" / "start-wsl-direct.sh"
     launcher = source.read_text().replace("cd /mnt/d/ai-server-py", 'cd "$TEST_LAUNCH_DIR"', 1)

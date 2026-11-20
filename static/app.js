@@ -25,6 +25,121 @@ const els = {
   genTime: document.getElementById('genTime'),
 };
 
+(function () {
+  const button = document.getElementById('themeToggle');
+  let theme = 'dark';
+  try { theme = localStorage.getItem('pai-theme') === 'light' ? 'light' : 'dark'; }
+  catch (error) { console.warn('Theme preference unavailable:', error); }
+  function applyTheme() {
+    document.documentElement.dataset.theme = theme;
+    button.setAttribute('aria-label', theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+  }
+  applyTheme();
+  button.addEventListener('click', () => {
+    theme = theme === 'dark' ? 'light' : 'dark';
+    applyTheme();
+    try { localStorage.setItem('pai-theme', theme); }
+    catch (error) { console.warn('Could not save theme preference:', error); }
+  });
+})();
+
+(function () {
+  const panel = document.getElementById('settingsPanel');
+  const toggle = document.getElementById('settingsToggle');
+  const form = document.getElementById('settingsForm');
+  const fields = document.getElementById('settingsFields');
+  const save = document.getElementById('settingsSave');
+  const status = document.getElementById('settingsStatus');
+  let original = {};
+
+  function render(items) {
+    fields.replaceChildren();
+    original = {};
+    const groups = new Map();
+    items.forEach((item) => {
+      if (!groups.has(item.group)) {
+        const group = document.createElement('section');
+        group.className = 'settings-group';
+        const heading = document.createElement('h3');
+        heading.textContent = item.group;
+        group.appendChild(heading);
+        fields.appendChild(group);
+        groups.set(item.group, group);
+      }
+      const wrapper = document.createElement('div');
+      wrapper.className = 'setting-field';
+      const label = document.createElement('label');
+      label.htmlFor = 'setting-' + item.name;
+      label.textContent = item.name;
+      const input = document.createElement('input');
+      input.id = label.htmlFor;
+      input.name = item.name;
+      input.className = 'form-control form-control-sm';
+      input.value = item.saved;
+      input.autocomplete = 'off';
+      const help = document.createElement('div');
+      help.className = 'setting-help';
+      help.textContent = item.description + (item.examples ? ' Examples: ' + item.examples + '.' : '') + (item.current !== item.saved ?
+        ' Running value: ' + item.current + ' (may be overridden at launch).' : '');
+      wrapper.append(label, input, help);
+      groups.get(item.group).appendChild(wrapper);
+      original[item.name] = item.saved;
+    });
+    save.disabled = false;
+  }
+
+  async function open() {
+    panel.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    status.textContent = '';
+    save.disabled = true;
+    fields.textContent = 'Loading settings…';
+    try {
+      const response = await fetch('/settings');
+      if (!response.ok) throw new Error('Settings endpoint returned ' + response.status);
+      render((await response.json()).settings);
+      document.getElementById('settingsClose').focus();
+    } catch (error) {
+      fields.textContent = 'Could not load settings: ' + error.message;
+    }
+  }
+  function close() {
+    panel.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.focus();
+  }
+  toggle.addEventListener('click', () => panel.hidden ? open() : close());
+  document.getElementById('settingsClose').addEventListener('click', close);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const changes = {};
+    for (const input of fields.querySelectorAll('input')) {
+      if (input.value !== original[input.name]) changes[input.name] = input.value;
+    }
+    if (!Object.keys(changes).length) { status.textContent = 'No changes to save.'; return; }
+    save.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      const response = await fetch('/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ values: changes }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.detail || 'Save failed');
+      Object.assign(original, changes);
+      status.textContent = body.message;
+    } catch (error) {
+      status.textContent = 'Could not save settings: ' + error.message;
+    } finally { save.disabled = false; }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !panel.hidden) {
+      event.stopImmediatePropagation();
+      close();
+    }
+  }, true);
+})();
+
 // ------------------------------------------------------------------
 // Sidebar collapse toggle
 // ------------------------------------------------------------------
@@ -42,6 +157,29 @@ const els = {
     try {
       localStorage.setItem('pai-sidebar-collapsed', collapsed ? '1' : '0');
     } catch (e) { /* ignore */ }
+  });
+})();
+
+(function () {
+  const button = document.getElementById('mobileSidebarToggle');
+  function setOpen(open) {
+    document.body.classList.toggle('mobile-sidebar-open', open);
+    button.setAttribute('aria-expanded', String(open));
+    button.setAttribute('aria-label', open ? 'Close workspace menu' : 'Open workspace menu');
+  }
+  button.addEventListener('click', () => setOpen(!document.body.classList.contains('mobile-sidebar-open')));
+  document.getElementById('mobileSidebarClose').addEventListener('click', () => {
+    setOpen(false);
+    button.focus();
+  });
+  document.querySelector('.main').addEventListener('click', (event) => {
+    if (!button.contains(event.target) && document.body.classList.contains('mobile-sidebar-open')) setOpen(false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && document.body.classList.contains('mobile-sidebar-open')) {
+      setOpen(false);
+      button.focus();
+    }
   });
 })();
 
@@ -73,6 +211,171 @@ function fmtUptime(sec) {
 function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
 }
+
+// ------------------------------------------------------------------
+// Request and resource monitor
+// ------------------------------------------------------------------
+(function () {
+  const panel = document.getElementById('monitorPanel');
+  const toggle = document.getElementById('monitorToggle');
+  const live = document.getElementById('monitorLive');
+  const logs = document.getElementById('monitorLogs');
+  const gpu = document.getElementById('monitorGpu');
+  const fit = document.getElementById('monitorFit');
+  const loaded = document.getElementById('monitorModels');
+  const expand = document.getElementById('monitorExpand');
+  const chartLine = document.getElementById('gpuChartLine');
+  const chartArea = document.getElementById('gpuChartArea');
+  const chartPoint = document.getElementById('gpuChartPoint');
+  const chartPulse = document.getElementById('gpuChartPulse');
+  const chartValue = document.getElementById('gpuChartValue');
+  const gpuSamples = [];
+  let models = [];
+  let resources = null;
+  let timer = null;
+  let refreshing = false;
+  let generation = 0;
+
+  function renderChart(device) {
+    if (!device || !device.total_bytes) {
+      gpuSamples.length = 0;
+      chartLine.setAttribute('d', '');
+      chartArea.setAttribute('d', '');
+      chartPoint.setAttribute('visibility', 'hidden');
+      chartPulse.setAttribute('visibility', 'hidden');
+      chartValue.textContent = 'No data';
+      return;
+    }
+    const percent = Math.max(0, Math.min(100, 100 * (device.total_bytes - device.free_bytes) / device.total_bytes));
+    gpuSamples.push(percent);
+    if (gpuSamples.length > 60) gpuSamples.shift();
+    const points = gpuSamples.map((sample, index) => ({
+      x: 300 * index / 59,
+      y: 90 - sample * 0.8,
+    }));
+    const path = points.map((point, index) => (index ? 'L' : 'M') + point.x + ' ' + point.y).join(' ');
+    const last = points[points.length - 1];
+    chartLine.setAttribute('d', path);
+    chartArea.setAttribute('d', path + ' L' + last.x + ' 90 L0 90 Z');
+    [chartPoint, chartPulse].forEach((point) => {
+      point.setAttribute('cx', last.x);
+      point.setAttribute('cy', last.y);
+      point.setAttribute('visibility', 'visible');
+    });
+    chartValue.textContent = percent.toFixed(1) + '% used';
+  }
+
+  function setExpanded(expanded) {
+    panel.classList.toggle('monitor-expanded', expanded);
+    expand.setAttribute('aria-pressed', String(expanded));
+    expand.setAttribute('aria-label', expanded ? 'Restore monitor' : 'Expand monitor');
+    expand.title = expanded ? 'Restore monitor' : 'Expand monitor';
+  }
+
+  function renderFit() {
+    const model = models.find((item) => item.model === els.model.value);
+    if (!els.model.value) { fit.textContent = 'Select a model.'; return; }
+    if (!model) { fit.textContent = 'Model details unavailable.'; return; }
+    const device = resources && resources.devices[0];
+    const size = model.size_bytes;
+    let text = model.model + '\nPath: ' + (model.local_path || 'Unknown') + '\n';
+    if (resources && resources.loaded_models.some((item) => item.model === model.model)) {
+      text += 'Already loaded; free GPU memory excludes its existing allocation. ' +
+        'Actual CPU layer placement is not available from every backend.';
+    } else if (!device || !size) {
+      text += 'GPU fit and CPU offload: unknown (GPU memory or model size unavailable).';
+    } else {
+      text += 'Disk size: ' + fmtBytes(size) + '; free GPU: ' + fmtBytes(device.free_bytes) + '.\n';
+      text += size <= device.free_bytes
+        ? 'Weights may fit on GPU; runtime and context memory are additional.'
+        : 'Weights exceed free GPU memory; CPU offload may be required.';
+      const count = resources.gguf_estimated_layers;
+      if (count && String(model.local_path || '').toLowerCase().endsWith('.gguf') &&
+          resources.gguf_gpu_layers === 'auto') {
+        const gpuLayers = Math.max(0, Math.min(count, Math.floor(device.free_bytes * 0.85 * count / size)));
+        text += '\nEstimated CPU layers: ' + (count - gpuLayers) + ' of ' + count +
+          ' (uniform-size approximation; excludes runtime overhead beyond 15%).';
+      } else {
+        text += '\nCPU layers: unknown until placement can be determined.';
+      }
+      text += '\nTotal system fit cannot be guaranteed from disk size.';
+    }
+    fit.textContent = text;
+    fit.style.whiteSpace = 'pre-wrap';
+  }
+
+  async function refresh() {
+    if (refreshing || panel.hidden) return;
+    refreshing = true;
+    try {
+      const requests = [fetch('/monitor/resources')];
+      if (live.checked) requests.push(fetch('/monitor/requests'));
+      const responses = await Promise.all(requests);
+      if (responses.some((response) => !response.ok)) throw new Error('Monitor request failed');
+      resources = await responses[0].json();
+      renderChart(resources.error ? null : resources.devices[0]);
+      gpu.textContent = resources.error ? 'GPU monitoring error: ' + resources.error :
+        resources.devices.length ? resources.devices.map((d) =>
+          d.name + ': ' + fmtBytes(d.total_bytes - d.free_bytes) + ' used / ' +
+          fmtBytes(d.total_bytes) + ' total (' + fmtBytes(d.free_bytes) + ' free)').join('\n') :
+          'CUDA device memory unavailable.';
+      gpu.style.whiteSpace = 'pre-wrap';
+      loaded.textContent = resources.loaded_models.length ? resources.loaded_models.map((m) =>
+        m.model + ' [' + (m.backend || 'unknown backend') + ']\nPath: ' +
+        (m.local_path || 'Unknown') + (m.n_gpu_layers != null ?
+          '\nConfigured GPU layers: ' + m.n_gpu_layers : '')).join('\n\n') :
+        'No models loaded in this server.';
+      loaded.style.whiteSpace = 'pre-wrap';
+      renderFit();
+      if (live.checked && responses[1]) {
+        const data = await responses[1].json();
+        logs.textContent = data.requests.map((r) =>
+          r.time + ' ' + r.method + ' ' + r.path + ' ' + r.status + ' ' + r.duration_ms + ' ms').join('\n') || 'No requests yet.';
+        logs.scrollTop = logs.scrollHeight;
+      }
+    } catch (error) {
+      gpu.textContent = 'Monitor unavailable: ' + error.message;
+      renderChart(null);
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  async function open() {
+    const opening = ++generation;
+    panel.hidden = false;
+    toggle.setAttribute('aria-expanded', 'true');
+    try {
+      const response = await fetch('/models');
+      if (!response.ok) throw new Error('Model list request failed');
+      models = (await response.json()).models || [];
+    } catch (error) {
+      fit.textContent = 'Model list unavailable: ' + error.message;
+    }
+    await refresh();
+    if (!panel.hidden && opening === generation) timer = setInterval(refresh, 2000);
+  }
+  function close() {
+    generation++;
+    panel.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    setExpanded(false);
+    renderChart(null);
+    clearInterval(timer);
+    timer = null;
+  }
+  toggle.addEventListener('click', () => panel.hidden ? open() : close());
+  document.getElementById('monitorClose').addEventListener('click', close);
+  expand.addEventListener('click', () => setExpanded(!panel.classList.contains('monitor-expanded')));
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !panel.hidden) {
+      if (panel.classList.contains('monitor-expanded')) setExpanded(false);
+      else { close(); toggle.focus(); }
+    }
+  });
+  live.addEventListener('change', () => { if (live.checked) refresh(); });
+  els.model.addEventListener('change', renderFit);
+})();
 
 // ------------------------------------------------------------------
 // Model list + server health
@@ -143,10 +446,27 @@ async function refreshModels() {
         ? health.gpu_memory_allocated_mb.toFixed(0) + ' MB'
         : 'CPU';
     els.uptime.textContent = fmtUptime(health.uptime_seconds || 0);
-    els.status.textContent = models.length + ' models';
-    els.status.className = 'badge bg-success';
+    document.getElementById('queueStatus').textContent =
+      'Inference: ' + (health.infer_active == null ? 'unknown' : health.infer_active ? 'active' : 'idle') +
+      ' · ' + (health.infer_queued ?? '—') + ' waiting · Downloads: ' +
+      (health.downloads_active ?? '—') + ' active / ' + (health.downloads_queued ?? '—') + ' queued';
+    els.status.textContent = (health.status || 'unknown') + ' · ' + models.length + ' models';
+    els.status.className = health.status === 'healthy' ? 'badge bg-success' : 'badge bg-secondary';
     renderServices(services);
     updateModelMeta();
+    fetch('/status').then((response) => {
+      if (!response.ok) throw new Error('Status request failed: ' + response.status);
+      return response.json();
+    }).then((status) => {
+      const available = [
+        status.vllm_available && 'vLLM',
+        status.transformers_available && 'Transformers',
+        status.llama_cpp_available && 'llama.cpp',
+      ].filter(Boolean);
+      document.getElementById('backendStatus').textContent = 'Backends: ' + (available.join(', ') || 'none available');
+    }).catch((error) => {
+      document.getElementById('backendStatus').textContent = 'Backend status unavailable: ' + error.message;
+    });
   } catch (err) {
     console.error(err);
     els.status.textContent = 'Server unreachable';

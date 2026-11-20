@@ -91,6 +91,46 @@ class TestHealth:
         assert isinstance(data["downloads_active"], int)
         assert isinstance(data["downloads_queued"], int)
 
+class TestMonitor:
+    def test_request_log_excludes_body_query_and_monitor_polling(self, client):
+        _app_module.request_events.clear()
+        client.post("/chat?private=secret", json={"secret": "private body"})
+        first = client.get("/monitor/requests").json()["requests"]
+        second = client.get("/monitor/requests").json()["requests"]
+        assert first == second
+        assert len(first) == 1
+        assert first[0]["method"] == "POST"
+        assert first[0]["path"] == "/chat"
+        assert "secret" not in str(first)
+
+    def test_resources_only_lists_resident_models(self, client, monkeypatch):
+        import state
+        monkeypatch.setattr(state, "model_cache", {"resident": object()})
+        monkeypatch.setattr(state, "model_meta", {
+            "resident": {"local_path": "snapshot", "backend": "test"},
+            "not-resident": {"local_path": "other", "backend": "test"},
+        })
+        monkeypatch.setattr(_app_module.config, "torch", None)
+        response = client.get("/monitor/resources")
+        assert response.status_code == 200
+        assert response.json()["loaded_models"] == [{
+            "model": "resident", "backend": "test", "local_path": "snapshot",
+            "n_gpu_layers": None,
+        }]
+
+class TestSettings:
+    def test_settings_validate_and_persist(self, client, monkeypatch, tmp_path):
+        from pathlib import Path
+        import routes.system as system
+        import settings
+        env = tmp_path / ".env"
+        monkeypatch.setattr(system, "save_settings", lambda values: settings.save_settings(values, Path(env)))
+        response = client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "3"}})
+        assert response.status_code == 200
+        assert "MAX_CACHE_MODELS='3'" in env.read_text(encoding="utf-8")
+        response = client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "0"}})
+        assert response.status_code == 400
+
 
 # ---------------------------------------------------------------------------
 # GET /models

@@ -34,7 +34,7 @@ from schemas import ChatRequest  # noqa: E402
 
 def test_infer_lock_exists_and_is_held_not_busy():
     """The lock is a real threading.Lock and starts free."""
-    assert isinstance(gguf.infer_lock, threading.Lock)
+    assert isinstance(gguf.infer_lock, type(threading.Lock()))
     assert not gguf.infer_lock.locked()
 
 

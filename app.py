@@ -1,5 +1,8 @@
 import os
 import sys
+import time
+from collections import deque
+from datetime import datetime, timezone
 
 # Add src/ to path so all modules import unchanged
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
@@ -48,6 +51,35 @@ app = FastAPI(
         {"name": "system", "description": "Health, diagnostics, and debug endpoints."},
     ],
 )
+
+request_events = deque(maxlen=500)
+
+
+@app.middleware("http")
+async def record_request(request: Request, call_next):
+    """Keep a bounded, body-free record of completed HTTP requests."""
+    if request.url.path.startswith("/monitor/"):
+        return await call_next(request)
+    started = time.monotonic()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        request_events.append({
+            "time": datetime.now(timezone.utc).isoformat(),
+            "method": request.method,
+            "path": request.url.path,
+            "status": status_code,
+            "duration_ms": round((time.monotonic() - started) * 1000, 1),
+        })
+
+
+@app.get("/monitor/requests", tags=["system"])
+async def monitor_requests():
+    """Return recent completed requests without query strings or bodies."""
+    return {"requests": list(request_events)}
 
 
 @app.exception_handler(Exception)

@@ -112,6 +112,8 @@ The server must:
   handler, router wiring, DB + manifest init.
 - **`src/config.py`** — environment setup (`.env`), optional backend imports with
   availability flags, constants, logging config.
+- **`src/settings.py`** — validated non-secret configuration persisted to `.env`
+  for the next server launch.
 - **`src/state.py`** — shared mutable server state (model cache, metadata, failed loads).
 - **`src/schemas.py`** — Pydantic request models (chat, multimodal).
 - **`src/model_cache.py`** — LRU eviction, cooldown tracking, cache_model().
@@ -176,6 +178,10 @@ The server must:
   *Chosen:* a lightweight vanilla JS/CSS UI served directly by FastAPI at `/`, so
   the same server powers the browser UI and the Tauri webview with zero extra build
   tooling or deployment surface.
+- **Control-panel settings persist to `.env` and require a restart.**
+  Existing launch environment variables and command-line arguments retain
+  precedence; secrets are excluded from the settings API. Like the rest of the
+  server, this API has no authentication and must remain on a trusted network.
 - **Small server bootstrap + on-first-run runtime provisioning.**
   *Implicit alternative:* bundle the full torch/transformers runtime in the installer.
   *Chosen:* PyInstaller ships a ~30 MB bootstrap (heavy ML libs excluded) to stay
