@@ -7,6 +7,7 @@ let conversation = [];
 let abortController = null;
 let genStartTime = null;
 let currentMode = 'chat'; // 'chat' | 'image' | 'video' | 'audio'
+let nodeRefreshInFlight = false;
 
 const els = {
   model: document.getElementById('model'),
@@ -25,6 +26,15 @@ const els = {
   tokPerSec: document.getElementById('tokPerSec'),
   genTime: document.getElementById('genTime'),
 };
+
+function renderIcons() {
+  if (!window.lucide) {
+    console.error('Lucide icons failed to load');
+    return;
+  }
+  window.lucide.createIcons();
+  document.querySelectorAll('svg.lucide[data-lucide]').forEach((icon) => icon.removeAttribute('data-lucide'));
+}
 
 (function () {
   const button = document.getElementById('themeToggle');
@@ -78,7 +88,7 @@ const els = {
       if (!key.revoked_at) {
         const revoke = document.createElement('button');
         revoke.type = 'button';
-        revoke.className = 'btn btn-outline-secondary btn-sm ms-2';
+        revoke.className = 'ui-button ui-outline ui-button-sm ml-2';
         revoke.textContent = 'Revoke';
         revoke.addEventListener('click', async () => {
           try { await adminFetch('/auth/keys/' + encodeURIComponent(key.id), { method: 'DELETE' }); await renderKeys(); }
@@ -127,7 +137,7 @@ const els = {
       const input = document.createElement('input');
       input.id = label.htmlFor;
       input.name = item.name;
-      input.className = 'form-control form-control-sm';
+      input.className = 'ui-input ui-input-sm';
       input.value = item.saved;
       input.autocomplete = 'off';
       const help = document.createElement('div');
@@ -173,6 +183,7 @@ const els = {
       password.value = '';
       await loadAdmin();
       refreshModels();
+      refreshNodes();
     } catch (error) { loginStatus.textContent = 'Sign in failed: ' + error.message; }
   });
   document.getElementById('adminLogout').addEventListener('click', async () => {
@@ -281,6 +292,7 @@ const els = {
     panel.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     toggle.setAttribute('aria-label', open ? 'Close activity panel' : 'Open activity panel');
+    if (open) refreshNodes();
   }
   function setWidth(value) {
     const sidebar = document.getElementById('workspaceSidebar').getBoundingClientRect().width;
@@ -328,6 +340,147 @@ const els = {
       toggle.focus();
     }
   });
+})();
+
+(function () {
+  const grids = [document.getElementById('leftWidgetGrid'), document.getElementById('rightWidgetGrid')];
+  const widgets = Array.from(document.querySelectorAll('.dashboard-widget'));
+  const announcement = document.getElementById('widgetAnnouncement');
+  const storageKey = 'pai-widget-layout-v1';
+
+  function save() {
+    const layout = grids.map((grid) => Array.from(grid.children).map((widget) => ({
+      id: widget.dataset.widget, pinned: widget.dataset.pinned === 'true',
+    })));
+    try { localStorage.setItem(storageKey, JSON.stringify(layout)); }
+    catch (error) { console.warn('Could not save widget layout:', error); }
+  }
+  function setPinned(widget, pinned) {
+    widget.dataset.pinned = String(pinned);
+    const button = widget.querySelector('.widget-pin');
+    button.setAttribute('aria-pressed', String(pinned));
+    button.setAttribute('aria-label', (pinned ? 'Unpin ' : 'Pin ') + widget.dataset.title);
+    button.title = pinned ? 'Unpin to move this widget' : 'Pin this widget in place';
+  }
+  function move(widget, targetGrid, before) {
+    if (widget.dataset.pinned === 'true') {
+      announcement.textContent = widget.dataset.title + ' is pinned. Unpin it before moving.';
+      return;
+    }
+    if (!grids.includes(targetGrid) || before === widget) return;
+    targetGrid.insertBefore(widget, before || null);
+    if (targetGrid === grids[1] && document.getElementById('activityPanel').hidden)
+      document.getElementById('activityToggle').click();
+    if (targetGrid === grids[0]) {
+      if (window.matchMedia('(max-width: 768px)').matches) {
+        if (!document.getElementById('activityPanel').hidden) document.getElementById('activityClose').click();
+        if (!document.body.classList.contains('mobile-sidebar-open')) document.getElementById('mobileSidebarToggle').click();
+      } else if (document.body.classList.contains('sidebar-collapsed')) {
+        document.getElementById('sidebarToggleBtn').click();
+      }
+    }
+    announcement.textContent = widget.dataset.title + ' moved to ' +
+      (targetGrid === grids[0] ? 'workspace' : 'overview') + '.';
+    save();
+    if (widget.dataset.widget === 'nodes') refreshNodes();
+  }
+  function moveBy(widget, direction) {
+    const grid = widget.parentElement;
+    if (direction === 'left' || direction === 'right') {
+      const target = grids[direction === 'left' ? 0 : 1];
+      if (target !== grid) move(widget, target, null);
+    } else if (direction === 'up' && widget.previousElementSibling) {
+      move(widget, grid, widget.previousElementSibling);
+    } else if (direction === 'down' && widget.nextElementSibling) {
+      move(widget, grid, widget.nextElementSibling.nextElementSibling);
+    }
+  }
+
+  widgets.forEach((widget) => {
+    const tools = document.createElement('div');
+    tools.className = 'widget-tools';
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'widget-handle';
+    handle.setAttribute('aria-label', 'Move ' + widget.dataset.title + ' with arrow keys, drag, or swipe');
+    handle.title = 'Drag, swipe, or use arrow keys to move';
+    handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
+    handle.innerHTML = '<i data-lucide="grip" aria-hidden="true"></i>';
+    const pin = document.createElement('button');
+    pin.type = 'button';
+    pin.className = 'widget-pin';
+    pin.innerHTML = '<i data-lucide="pin" aria-hidden="true"></i>';
+    tools.append(handle, pin);
+    widget.prepend(tools);
+    setPinned(widget, false);
+    pin.addEventListener('click', () => {
+      const pinned = widget.dataset.pinned !== 'true';
+      setPinned(widget, pinned);
+      announcement.textContent = widget.dataset.title + (pinned ? ' pinned.' : ' unpinned.');
+      save();
+    });
+    handle.addEventListener('keydown', (event) => {
+      const direction = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' }[event.key];
+      if (direction) { event.preventDefault(); moveBy(widget, direction); handle.focus(); }
+    });
+    let pointerStart = null;
+    handle.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0 || widget.dataset.pinned === 'true') return;
+      pointerStart = { x: event.clientX, y: event.clientY, type: event.pointerType, id: event.pointerId };
+      handle.setPointerCapture(event.pointerId);
+    });
+    handle.addEventListener('pointermove', (event) => {
+      if (!pointerStart || event.pointerId !== pointerStart.id) return;
+      if (Math.hypot(event.clientX - pointerStart.x, event.clientY - pointerStart.y) < 8) return;
+      widget.classList.add('dragging');
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const grid = target && target.closest('.widget-grid');
+      grids.forEach((entry) => entry.classList.toggle('drop-target', entry === grid));
+    });
+    function finishPointer(event, cancelled) {
+      if (!pointerStart || event.pointerId !== pointerStart.id) return;
+      const start = pointerStart;
+      pointerStart = null;
+      widget.classList.remove('dragging');
+      grids.forEach((grid) => grid.classList.remove('drop-target'));
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      if (cancelled) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < 8) return;
+      const target = document.elementFromPoint(event.clientX, event.clientY);
+      const grid = target && target.closest('.widget-grid');
+      const targetWidget = target && target.closest('.dashboard-widget');
+      if (grid && grids.includes(grid) && targetWidget !== widget) {
+        let before = targetWidget && targetWidget.parentElement === grid ? targetWidget : null;
+        if (before && event.clientY > before.getBoundingClientRect().top + before.offsetHeight / 2)
+          before = before.nextElementSibling;
+        move(widget, grid, before);
+      } else if (start.type === 'touch' && Math.max(Math.abs(dx), Math.abs(dy)) >= 40) {
+        moveBy(widget, Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down'));
+      }
+    }
+    handle.addEventListener('pointerup', (event) => finishPointer(event, false));
+    handle.addEventListener('pointercancel', (event) => finishPointer(event, true));
+    handle.addEventListener('lostpointercapture', (event) => {
+      if (pointerStart && event.pointerId === pointerStart.id) finishPointer(event, true);
+    });
+  });
+  try {
+    const stored = JSON.parse(localStorage.getItem(storageKey) || 'null');
+    if (Array.isArray(stored) && stored.length === 2 && stored.every(Array.isArray)) {
+      const seen = new Set();
+      stored.forEach((items, index) => items.forEach((item) => {
+        const widget = widgets.find((entry) => entry.dataset.widget === item.id);
+        if (widget && !seen.has(item.id)) {
+          grids[index].appendChild(widget);
+          setPinned(widget, item.pinned === true);
+          seen.add(item.id);
+        }
+      }));
+    }
+  } catch (error) { console.warn('Could not restore widget layout:', error); }
+  renderIcons();
 })();
 
 // ------------------------------------------------------------------
@@ -552,7 +705,52 @@ function renderHealth(health) {
     ' · ' + (health.infer_queued ?? '—') + ' waiting · Downloads: ' +
     (health.downloads_active ?? '—') + ' active / ' + (health.downloads_queued ?? '—') + ' queued';
   els.status.textContent = (health.status || 'unknown') + ' · ' + els.modelCount.textContent + ' models';
-  els.status.className = health.status === 'healthy' ? 'badge bg-success' : 'badge bg-secondary';
+  els.status.className = health.status === 'healthy' ? 'status-badge status-success' : 'status-badge status-neutral';
+}
+
+async function refreshNodes() {
+  const map = document.getElementById('networkMap');
+  if (document.hidden || !map.getClientRects().length || nodeRefreshInFlight) return;
+  nodeRefreshInFlight = true;
+  map.replaceChildren();
+  map.classList.remove('has-peers');
+  const local = document.createElement('div');
+  local.className = 'node-item';
+  local.textContent = 'This server · local';
+  map.appendChild(local);
+  try {
+    const response = await fetch('/network/nodes');
+    if (response.status === 401) throw new Error('Sign in through Settings to view configured peers.');
+    if (!response.ok) {
+      const body = await response.json();
+      throw new Error(body.detail || 'Node status request failed: ' + response.status);
+    }
+    const result = await response.json();
+    if (!result.nodes.length) {
+      const empty = document.createElement('div');
+      empty.className = 'status-detail';
+      empty.textContent = 'No peers configured. Add local IP URLs in Settings.';
+      map.appendChild(empty);
+    }
+    if (result.nodes.length) map.classList.add('has-peers');
+    result.nodes.forEach((node) => {
+      const row = document.createElement('div');
+      row.className = 'node-item node-branch';
+      const name = document.createElement('span');
+      name.textContent = node.url;
+      const state = document.createElement('span');
+      state.textContent = node.status;
+      row.append(name, state);
+      map.appendChild(row);
+    });
+  } catch (error) {
+    const message = document.createElement('div');
+    message.className = 'status-detail';
+    message.textContent = error.message;
+    map.appendChild(message);
+  } finally {
+    nodeRefreshInFlight = false;
+  }
 }
 
 async function refreshHealth() {
@@ -563,7 +761,7 @@ async function refreshHealth() {
     renderHealth(await response.json());
   } catch (error) {
     els.status.textContent = 'Health unavailable';
-    els.status.className = 'badge bg-danger';
+    els.status.className = 'status-badge status-danger';
     els.gpuMem.textContent = '—';
     els.uptime.textContent = '—';
     document.getElementById('queueStatus').textContent = 'Health unavailable: ' + error.message;
@@ -652,7 +850,7 @@ async function refreshModels() {
   } catch (err) {
     console.error(err);
     els.status.textContent = 'Server unreachable';
-    els.status.className = 'badge bg-danger';
+    els.status.className = 'status-badge status-danger';
   }
 }
 
@@ -660,9 +858,9 @@ async function refreshModels() {
 // Sibling services panel + setup wizard (Level 2 & 3)
 // ------------------------------------------------------------------
 const SERVICE_LABELS = {
-  imagegen: { name: 'Open Fantasia', port: 8765, icon: 'fa-image' },
-  video: { name: 'Open Fantasia', port: 8765, icon: 'fa-video' },
-  voice: { name: 'Olly Voice', port: 8766, icon: 'fa-microphone' },
+  imagegen: { name: 'Open Fantasia', port: 8765, icon: 'image' },
+  video: { name: 'Open Fantasia', port: 8765, icon: 'video' },
+  voice: { name: 'Olly Voice', port: 8766, icon: 'mic' },
 };
 
 function renderServices(services) {
@@ -670,37 +868,39 @@ function renderServices(services) {
   if (!panel) return;
   const keys = Object.keys(services || {});
   if (keys.length === 0) {
-    panel.innerHTML = '<div class="small" style="color:var(--text-muted)">No sibling services configured.</div>';
+    panel.innerHTML = '<div class="text-sm" style="color:var(--text-muted)">No sibling services configured.</div>';
     return;
   }
   let html = '';
   keys.forEach((key) => {
     const svc = services[key];
-    const label = SERVICE_LABELS[key] || { name: svc.service || key, icon: 'fa-cube' };
+    const label = SERVICE_LABELS[key] || { name: svc.service || key, icon: 'box' };
     const available = svc.available;
     const badge = available
-      ? '<span class="badge bg-success">available</span>'
-      : '<span class="badge bg-warning text-dark">install</span>';
+      ? '<span class="status-badge status-success">available</span>'
+      : '<span class="status-badge status-warning text-slate-900">install</span>';
     html +=
       '<div class="svc">' +
-      '<span class="svc-name"><i class="fas ' + label.icon + ' me-1"></i>' + (label.name || svc.service) + '</span>' +
+      '<span class="svc-name"><i data-lucide="' + label.icon + '" class="mr-1" aria-hidden="true"></i>' + (label.name || svc.service) + '</span>' +
       badge +
       '</div>';
     if (!available && svc.install) {
       html +=
-        '<div class="d-flex align-items-center gap-2 mt-1">' +
+        '<div class="flex items-center gap-2 mt-1">' +
         '<code style="font-size:0.65rem; flex:1; word-break:break-all;">' + escapeHtml(svc.install) + '</code>' +
-        '<button class="svc-install-btn" data-copy="' + escapeHtml(svc.install) + '"><i class="fas fa-copy"></i></button>' +
+        '<button class="svc-install-btn" aria-label="Copy install command" data-copy="' + escapeHtml(svc.install) + '"><i data-lucide="copy" aria-hidden="true"></i></button>' +
         '</div>';
     }
   });
   panel.innerHTML = html;
+  renderIcons();
   // Wire copy buttons
   panel.querySelectorAll('.svc-install-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       navigator.clipboard.writeText(btn.dataset.copy);
       const orig = btn.innerHTML;
-      btn.innerHTML = '<i class="fas fa-check"></i>';
+      btn.innerHTML = '<i data-lucide="check" aria-hidden="true"></i>';
+      renderIcons();
       setTimeout(() => { btn.innerHTML = orig; }, 1200);
     });
   });
@@ -708,49 +908,51 @@ function renderServices(services) {
 
 async function openSetupWizard() {
   const body = document.getElementById('setupWizardBody');
-  body.innerHTML = '<div class="small" style="color:var(--text-muted)">Loading…</div>';
+  body.innerHTML = '<div class="text-sm" style="color:var(--text-muted)">Loading…</div>';
   try {
     const res = await fetch('/services');
     const services = await res.json();
     const keys = Object.keys(services || {});
     if (keys.length === 0) {
-      body.innerHTML = '<div class="small" style="color:var(--text-muted)">No sibling services configured.</div>';
+      body.innerHTML = '<div class="text-sm" style="color:var(--text-muted)">No sibling services configured.</div>';
       return;
     }
-    let html = '<div class="small mb-2" style="color:var(--text-muted)">' +
+    let html = '<div class="text-sm mb-2" style="color:var(--text-muted)">' +
       'This server is the text/vision brain. Image generation and voice are handled by sibling servers. ' +
       'Install and start them below.</div>';
     keys.forEach((key) => {
       const svc = services[key];
-      const label = SERVICE_LABELS[key] || { name: svc.service || key, icon: 'fa-cube' };
+      const label = SERVICE_LABELS[key] || { name: svc.service || key, icon: 'box' };
       const available = svc.available;
       const badge = available
-        ? '<span class="badge bg-success">running</span>'
-        : '<span class="badge bg-warning text-dark">not running</span>';
+        ? '<span class="status-badge status-success">running</span>'
+        : '<span class="status-badge status-warning text-slate-900">not running</span>';
       html +=
         '<div class="wizard-svc">' +
-        '<div class="d-flex align-items-center justify-content-between">' +
-        '<span class="svc-name"><i class="fas ' + label.icon + ' me-1"></i>' + (label.name || svc.service) + '</span>' +
+        '<div class="flex items-center justify-between">' +
+        '<span class="svc-name"><i data-lucide="' + label.icon + '" class="mr-1" aria-hidden="true"></i>' + (label.name || svc.service) + '</span>' +
         badge +
         '</div>' +
-        '<div class="small mt-1" style="color:var(--text-muted)">' + (svc.url || '') + '</div>' +
+        '<div class="text-sm mt-1" style="color:var(--text-muted)">' + (svc.url || '') + '</div>' +
         (svc.install
           ? '<code>' + escapeHtml(svc.install) +
-            ' <button class="svc-install-btn" data-copy="' + escapeHtml(svc.install) + '"><i class="fas fa-copy"></i></button></code>'
+            ' <button class="svc-install-btn" aria-label="Copy install command" data-copy="' + escapeHtml(svc.install) + '"><i data-lucide="copy" aria-hidden="true"></i></button></code>'
           : '') +
         '</div>';
     });
     body.innerHTML = html;
+    renderIcons();
     body.querySelectorAll('.svc-install-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         navigator.clipboard.writeText(btn.dataset.copy);
         const orig = btn.innerHTML;
-        btn.innerHTML = '<i class="fas fa-check"></i>';
+        btn.innerHTML = '<i data-lucide="check" aria-hidden="true"></i>';
+        renderIcons();
         setTimeout(() => { btn.innerHTML = orig; }, 1200);
       });
     });
   } catch (err) {
-    body.innerHTML = '<div class="small" style="color:var(--danger)">Failed to load services: ' + escapeHtml(err.message) + '</div>';
+    body.innerHTML = '<div class="text-sm" style="color:var(--danger)">Failed to load services: ' + escapeHtml(err.message) + '</div>';
   }
 }
 
@@ -797,7 +999,7 @@ function updateModelMeta() {
 // ------------------------------------------------------------------
 function addMessage(role, content, stats) {
   const wrap = document.createElement('div');
-  wrap.className = 'msg ' + (role === 'user' ? 'user' : 'assistant');
+  wrap.className = 'msg' + (role === 'user' ? 'user' : 'assistant');
 
   // Split out reasoning (think) blocks
   let body = content;
@@ -826,18 +1028,21 @@ function addMessage(role, content, stats) {
   if (role !== 'user') {
     const copyBtn = document.createElement('button');
     copyBtn.className = 'copy-btn';
-    copyBtn.innerHTML = '<i class="fas fa-copy"></i> Copy';
+    copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i> Copy';
     copyBtn.addEventListener('click', () => {
       navigator.clipboard.writeText(content);
-      copyBtn.innerHTML = '<i class="fas fa-check"></i> Copied';
+      copyBtn.innerHTML = '<i data-lucide="check" aria-hidden="true"></i> Copied';
+      renderIcons();
       setTimeout(() => {
-        copyBtn.innerHTML = '<i class="fas fa-copy"></i> Copy';
+        copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i> Copy';
+        renderIcons();
       }, 1500);
     });
     wrap.appendChild(copyBtn);
   }
 
   els.messages.appendChild(wrap);
+  renderIcons();
   updateWelcome();
   scrollToBottom();
 }
@@ -1024,15 +1229,18 @@ async function sendChat() {
 function addCopyButton(wrap, text) {
   const copyBtn = document.createElement('button');
   copyBtn.className = 'copy-btn';
-  copyBtn.innerHTML = '<i class="fas fa-copy"></i> Copy';
+  copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i> Copy';
   copyBtn.addEventListener('click', () => {
     navigator.clipboard.writeText(text);
-    copyBtn.innerHTML = '<i class="fas fa-check"></i> Copied';
+    copyBtn.innerHTML = '<i data-lucide="check" aria-hidden="true"></i> Copied';
+    renderIcons();
     setTimeout(() => {
-      copyBtn.innerHTML = '<i class="fas fa-copy"></i> Copy';
+      copyBtn.innerHTML = '<i data-lucide="copy" aria-hidden="true"></i> Copy';
+      renderIcons();
     }, 1500);
   });
   wrap.appendChild(copyBtn);
+  renderIcons();
 }
 
 // ------------------------------------------------------------------
@@ -1206,22 +1414,23 @@ function setMode(mode) {
   const submit = els.submit;
   if (mode === 'image') {
     els.message.placeholder = 'Describe the image to generate… (Enter to generate)';
-    submit.innerHTML = '<i class="fas fa-image"></i>';
+    submit.innerHTML = '<i data-lucide="image" aria-hidden="true"></i>';
     hint.textContent = 'Generates an image via Open Fantasia (:8765).';
   } else if (mode === 'video') {
     els.message.placeholder = 'Describe the video to generate… (Enter to generate)';
-    submit.innerHTML = '<i class="fas fa-video"></i>';
+    submit.innerHTML = '<i data-lucide="video" aria-hidden="true"></i>';
     hint.textContent = 'Generates a short video via Open Fantasia (:8765). May take a few minutes.';
   } else if (mode === 'audio') {
     els.message.placeholder = 'Type text to speak… (Enter to synthesize)';
-    submit.innerHTML = '<i class="fas fa-volume-up"></i>';
+    submit.innerHTML = '<i data-lucide="volume-2" aria-hidden="true"></i>';
     hint.textContent = 'Synthesizes speech via Olly Voice (:8766).';
   } else {
     els.message.placeholder = 'Type your message here… (Enter to send, Shift+Enter for newline)';
-    submit.innerHTML = '<i class="fas fa-paper-plane"></i>';
+    submit.innerHTML = '<i data-lucide="send" aria-hidden="true"></i>';
     hint.textContent = 'Responses stream in real time. Reasoning models show their thinking.';
   }
   setGenStatus('');
+  renderIcons();
 }
 
 // ------------------------------------------------------------------
@@ -1318,7 +1527,7 @@ async function pullModel() {
           document.getElementById('pullBtn').disabled = false;
         } else {
           // progress: prefer explicit progress, else bytes/total
-          let pct = job.progress;
+          let pct = job.progress-track;
           if (pct == null && job.total_bytes) {
             pct = (job.downloaded_bytes || 0) / job.total_bytes * 100;
           }
@@ -1353,6 +1562,7 @@ function handleSubmit() {
 }
 
 function init() {
+  renderIcons();
   els.submit.addEventListener('click', handleSubmit);
   document.querySelectorAll('.welcome-suggestions button').forEach((button) => {
     button.addEventListener('click', () => {
@@ -1389,12 +1599,10 @@ function init() {
   });
   document.getElementById('setupWizardBtn').addEventListener('click', () => {
     openSetupWizard();
-    const modalEl = document.getElementById('setupWizardModal');
-    if (window.bootstrap && bootstrap.Modal) {
-      bootstrap.Modal.getOrCreateInstance(modalEl).show();
-    } else {
-      modalEl.style.display = 'block';
-    }
+    document.getElementById('setupWizardModal').showModal();
+  });
+  document.querySelectorAll('[data-close-wizard]').forEach((button) => {
+    button.addEventListener('click', () => document.getElementById('setupWizardModal').close());
   });
   els.stop.addEventListener('click', () => {
     if (abortController) abortController.abort();
@@ -1403,6 +1611,11 @@ function init() {
 
   refreshModels();
   setInterval(refreshHealth, 2000);
+  refreshNodes();
+  setInterval(refreshNodes, 30000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) { refreshHealth(); refreshNodes(); }
+  });
 }
 
 // Start

@@ -9,6 +9,7 @@ import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
+from node_discovery import parse_nodes
 
 
 _lock = threading.Lock()
@@ -23,6 +24,7 @@ SETTINGS = {
     "MODELS_EXTRA_SCAN_DIRS": ("Paths and services", "", "text", "Extra model directories, separated by semicolons."),
     "IMAGE_SERVER_URL": ("Paths and services", "http://127.0.0.1:8765", "url", "Image and video service URL."),
     "VOICE_SERVER_URL": ("Paths and services", "http://127.0.0.1:8766", "url", "Voice service URL."),
+    "NETWORK_NODE_URLS": ("Paths and services", "", "nodes", "Explicit local peer IP URLs separated by semicolons; availability only."),
     "MAX_CACHE_MODELS": ("Resources", "1", "positive", "Maximum resident models."),
     "MODEL_LOAD_COOLDOWN": ("Resources", "300", "nonnegative", "Failed model load cooldown in seconds."),
     "MAX_CONCURRENT_PULLS": ("Resources", "2", "positive", "Maximum concurrent downloads."),
@@ -63,6 +65,7 @@ SETTING_EXAMPLES = {
     "MODELS_EXTRA_SCAN_DIRS": r"D:\models;E:\models, /srv/models;/data/models",
     "IMAGE_SERVER_URL": "http://127.0.0.1:8765",
     "VOICE_SERVER_URL": "http://127.0.0.1:8766",
+    "NETWORK_NODE_URLS": "http://192.168.1.20:8005;http://192.168.1.21:8005",
     "MAX_CACHE_MODELS": "1, 2",
     "MODEL_LOAD_COOLDOWN": "0, 300",
     "MAX_CONCURRENT_PULLS": "1, 2",
@@ -135,6 +138,8 @@ def _validate(name: str, value: str) -> str:
         valid = not value or (parsed.scheme in ("http", "https") and bool(parsed.hostname)
                               and not parsed.username and not parsed.password
                               and not parsed.query and not parsed.fragment)
+    elif kind == "nodes":
+        parse_nodes(value)
     if not valid:
         raise ValueError(f"{name}: invalid {kind} value")
     return value

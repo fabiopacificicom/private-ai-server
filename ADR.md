@@ -94,7 +94,9 @@ The server must:
 
 - **Frontend:** Web UI served by the server (`static/` — Chat / Image / Audio) plus a
   Tauri v2 desktop app (`desktop/`) that doubles as an NSIS installer with a guided
-  setup wizard. FastAPI auto-generated OpenAPI docs at `/docs`.
+  setup wizard. The web UI uses prebuilt Tailwind CSS and loads Lucide icons
+  from a pinned CDN. FastAPI
+  auto-generated OpenAPI docs are available at `/docs`.
 - **Backend:** Python 3.10+, FastAPI, uvicorn.
 - **Database:** SQLite (via `src/database.py`, a `JobDatabase` class) for persistent
   pull-job state (`jobs.db`).
@@ -114,6 +116,7 @@ The server must:
   availability flags, constants, logging config.
 - **`src/settings.py`** — validated non-secret configuration persisted separately from `.env`
   for the next server launch.
+- **`src/node_discovery.py`** — health checks for explicitly configured local peer IPs.
 - **`src/auth.py` / `src/auth_middleware.py`** — locally provisioned administrator,
   optional client-key enforcement and persistent request metrics.
 - **`src/state.py`** — shared mutable server state (model cache, metadata, failed loads).
@@ -177,9 +180,13 @@ The server must:
 - **Server-served web UI (`static/`).**
   *Implicit alternative:* a separate frontend app (React/Vite) with its own build
   and dev server.
-  *Chosen:* a lightweight vanilla JS/CSS UI served directly by FastAPI at `/`, so
-  the same server powers the browser UI and the Tauri webview with zero extra build
-  tooling or deployment surface.
+  *Chosen:* a vanilla JS UI served by FastAPI at `/`. Tailwind CSS is built during
+  development and the compiled stylesheet is shipped with the server, so runtime
+  deployments do not require Node.js.
+- **Explicit peer visibility without distributed inference.**
+  Administrators may configure local IP URLs to probe for health and display in
+  the dashboard. No network scanning, credential forwarding, or workload routing
+  is performed.
 - **Control-panel settings persist separately from `.env` and require a restart.**
   Existing launch environment variables and command-line arguments retain
   precedence over saved settings, which override `.env`; secrets are excluded

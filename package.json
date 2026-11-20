@@ -1,0 +1,10 @@
+{
+  "name": "private-ai-server-ui",
+  "private": true,
+  "scripts": {
+    "build:css": "node -e \"const p=require('path');require('child_process').execFileSync(process.execPath,[require.resolve('tailwindcss/lib/cli.js'),'-i',p.join('static','tailwind-input.css'),'-o',p.join('static','tailwind.css'),'--minify'],{stdio:'inherit'})\""
+  },
+  "devDependencies": {
+    "tailwindcss": "3.4.17"
+  }
+}

@@ -4,6 +4,7 @@ venv/
 *.pyc
 .env
 server-settings.json
+node_modules/
 .DS_Store
 models/
 bin/

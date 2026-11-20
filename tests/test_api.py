@@ -177,6 +177,17 @@ def test_clear_cooldown_admin_validation(admin_client):
     assert response.status_code == 200
 
 
+def test_network_nodes_requires_admin_and_probes_configured_peers(client, admin_client, monkeypatch):
+    import routes.system as system
+    monkeypatch.setenv("NETWORK_NODE_URLS", "http://127.0.0.1:8005")
+    monkeypatch.setattr(system, "probe_node", lambda url: {"url": url, "status": "online"})
+    assert admin_client.get("/network/nodes").json()["nodes"] == [{
+        "url": "http://127.0.0.1:8005", "status": "online",
+    }]
+    admin_client.cookies.clear()
+    assert client.get("/network/nodes").status_code == 401
+
+
 # ---------------------------------------------------------------------------
 # GET /models
 # ---------------------------------------------------------------------------

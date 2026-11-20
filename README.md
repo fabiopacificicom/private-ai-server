@@ -1011,6 +1011,11 @@ available in this panel.
 The theme button switches between dark and light palettes and stores the choice
 in the browser. The workspace also shows available inference backends and queue
 status.
+The web UI loads its Lucide icon bundle from a pinned CDN URL; icons require
+network access.
+The UI ships a compiled Tailwind stylesheet. After changing UI classes, run
+`npm install` once and `npm run build:css`; commit the resulting
+`static/tailwind.css` so the server does not need Node.js at runtime.
 
 ### Administrator and client keys
 
@@ -1047,6 +1052,14 @@ smaller screens, open the overview using the header button.
 GPU memory is device-wide usage sampled every two seconds. Generation elapsed
 time updates during a request; token counts and rates are shown only when the
 backend provides them.
+Drag widget handles between the two sidebar grids, use arrow keys on a handle,
+or swipe a handle on touch screens. Pinning prevents that widget from being
+moved; layout and pins are stored in the browser.
+
+Administrators can set `NETWORK_NODE_URLS` to up to eight semicolon-separated
+HTTP(S) URLs containing local IP addresses. The network widget reports their
+health or authentication requirement. It performs no automatic network scan and
+does not route or distribute workloads; restart after changing this setting.
 Live tail shows the latest 500 persisted completed HTTP requests. The panel reports
 device-wide CUDA memory and models resident
 in this server process, with their local paths. GPU fit is an approximation based

@@ -36,6 +36,7 @@ class AuthMiddleware:
                 return
 
         admin_path = (path == "/settings" or path == "/status" or path.startswith("/monitor/")
+                      or path.startswith("/network/")
                       or path.startswith("/debug/") or path.startswith("/auth/keys")
                       or path.startswith("/auth/enforcement") or path == "/auth/requests"
                       or path == "/auth/logout")

@@ -5,11 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Private AI — Chat</title>
-  <link rel='stylesheet' href='https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.2.0/css/all.min.css'
-    integrity='sha512-xh6O/CkQoPOWDdYTDqeRdPCVd1SpvCA9XXcUnZS2FmJNp1coAFzvtCN9BmamE+4aHK8yyUHUSCcJHgXloTyT2A=='
-    crossorigin='anonymous' referrerpolicy='no-referrer' />
-  <link href='https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css' rel='stylesheet'
-    integrity='sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH' crossorigin='anonymous'>
+  <link href="/static/tailwind.css?v=3" rel="stylesheet">
   <style>
     :root {
       --bg: #0f1420;
@@ -106,27 +102,55 @@
       display: grid; place-items: center; transition: background 0.2s, color 0.2s;
     }
     .sidebar-toggle-btn:hover { background: var(--bg-3); color: var(--text); }
-    .sidebar-toggle-btn .fa-angle-left { display: none; }
-    body.sidebar-collapsed .sidebar-toggle-btn .fa-angle-left { display: inline; }
-    body.sidebar-collapsed .sidebar-toggle-btn .fa-angle-right { display: none; }
+    .sidebar-toggle-btn .collapse-icon { display: none; }
+    body.sidebar-collapsed .sidebar-toggle-btn .collapse-icon { display: inline; }
+    body.sidebar-collapsed .sidebar-toggle-btn .expand-icon { display: none; }
     body.sidebar-collapsed .sidebar-toggle { justify-content: center; border-top: none; }
-    .form-select, .form-control {
+    .ui-select, .ui-input {
       background: var(--bg) !important;
       color: var(--text) !important;
       border: 1px solid var(--border) !important;
       border-radius: 0.5rem;
     }
-    .form-select:focus, .form-control:focus {
+    .ui-select:focus, .ui-input:focus {
       border-color: var(--accent) !important;
       box-shadow: 0 0 0 0.2rem rgba(79,140,255,0.25) !important;
     }
-    .btn { border-radius: 0.5rem; font-weight: 500; }
-    .btn-primary { background: var(--accent); border: none; }
-    .btn-primary:hover { background: var(--accent-2); }
-    .btn-outline-secondary { color: var(--text); border-color: var(--border); }
-    .btn-outline-secondary:hover { background: var(--bg-3); color: var(--text); border-color: var(--bg-3); }
-    .btn-outline-primary { color: var(--accent); border-color: var(--accent); }
-    .btn-outline-primary:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+    button, input, select, textarea { font-family: inherit; }
+    .ui-button { display: inline-block; border: 1px solid transparent; padding: .4rem .75rem; cursor: pointer; text-align: center; border-radius: 0.5rem; font-weight: 500; line-height: 1.5; background: transparent; color: inherit; }
+    .ui-button:disabled { opacity: .5; cursor: not-allowed; }
+    .ui-button-sm { padding: .25rem .5rem; font-size: .875rem; }
+    .ui-primary { background: var(--accent); border: none; }
+    .ui-primary:hover { background: var(--accent-2); }
+    .ui-outline { color: var(--text); border-color: var(--border); }
+    .ui-outline:hover { background: var(--bg-3); color: var(--text); border-color: var(--bg-3); }
+    .ui-outline-primary { color: var(--accent); border-color: var(--accent); }
+    .ui-outline-primary:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .ui-secondary { color: #fff; background: #5c6674; border-color: #5c6674; }
+    .ui-outline-danger { color: #e98686; border-color: #d26c6c; }
+    .ui-outline-danger:hover { color: #fff; background: #a33b3b; }
+    .ui-select, .ui-input { width: 100%; padding: .4rem .65rem; line-height: 1.5; }
+    .ui-select-sm, .ui-input-sm { font-size: .875rem; padding: .25rem .5rem; }
+    .status-badge { display: inline-block; padding: .3em .6em; border-radius: .4rem; font-weight: 700; line-height: 1; }
+    .status-success { background: #18764f; color: #fff; }
+    .status-neutral { background: #596372; color: #fff; }
+    .status-warning { background: #f0c64f; color: #1c2028; }
+    .status-danger { background: #a63f3f; color: #fff; }
+    .switch-wrap { display: flex; align-items: center; }
+    .switch-input { appearance: none; width: 2.5rem; height: 1.4rem; margin: 0; border-radius: 1rem; background: #67717f; cursor: pointer; position: relative; }
+    .switch-input::before { content: ''; position: absolute; width: 1rem; height: 1rem; top: .2rem; left: .2rem; border-radius: 50%; background: #fff; transition: transform .2s; }
+    .switch-input:checked { background: #396ac1; }
+    .switch-input:checked::before { transform: translateX(1.1rem); }
+    .progress-track { overflow: hidden; background: var(--bg-3); border-radius: 1rem; }
+    .progress-value { height: 100%; background: #6b8edf; }
+    .wizard-dialog { width: min(32rem, calc(100vw - 2rem)); max-height: 85dvh; padding: 0; border: 0; border-radius: .75rem; background: transparent; color: var(--text); }
+    .wizard-dialog::backdrop { background: #000a; }
+    .modal-content { border-radius: .75rem; overflow: hidden; }
+    .modal-header, .modal-footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: 1rem; }
+    .modal-header { border-bottom: 1px solid var(--border); }
+    .modal-title { margin: 0; font-size: 1rem; font-weight: 700; }
+    .modal-body { padding: 1rem; max-height: 60dvh; overflow-y: auto; }
+    .modal-footer { border-top: 1px solid var(--border); justify-content: flex-end; }
     .stat {
       background: var(--bg);
       border: 1px solid var(--border);
@@ -135,7 +159,7 @@
     }
     .stat .val { font-size: 1.1rem; font-weight: 600; }
     .stat .lbl { font-size: 0.7rem; color: var(--text-muted); text-transform: uppercase; }
-    .badge { font-size: 0.7rem; }
+    .status-badge { font-size: 0.7rem; }
     .model-meta {
       font-size: 0.75rem;
       color: var(--text-muted);
@@ -370,10 +394,10 @@
     .brand-logo { background: linear-gradient(135deg, #527fff, #805de0); box-shadow: 0 8px 24px #527fff35; }
     .sidebar .section > label { font-size: .68rem; font-weight: 700; letter-spacing: .11em; }
     .stat, .services-panel, .model-meta { background: #101a2a; border-radius: .75rem; }
-    .form-control::placeholder, textarea::placeholder { color: #a3b3cb !important; opacity: 1; }
-    .btn-primary { background: #426ed1; color: #fff; }
-    .btn-primary:hover { background: #345cb7; }
-    .btn-outline-primary { color: #a9cbff; border-color: #789cda; }
+    .ui-input::placeholder, textarea::placeholder { color: #a3b3cb !important; opacity: 1; }
+    .ui-primary { background: #426ed1; color: #fff; }
+    .ui-primary:hover { background: #345cb7; }
+    .ui-outline-primary { color: #a9cbff; border-color: #789cda; }
     .mode-tab.active { background: #345da7; border-color: #5986d5; }
     .main, .messages { background: radial-gradient(ellipse at 55% -25%, #1b2c4a 0, #0b101d 65%); }
     .messages:empty::before {
@@ -387,6 +411,7 @@
     .input-row textarea { background: #18243a; }
     .sidebar-toggle-btn { width: 36px; height: 36px; color: #d3e2f6; }
     .icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+    .lucide { width: 1em; height: 1em; vertical-align: -.125em; stroke-width: 2; }
     .mobile-sidebar-btn { display: none; }
     .mobile-sidebar-close { display: none; margin-left: auto; flex-shrink: 0; }
     .monitor-panel {
@@ -475,11 +500,10 @@
     .monitor-panel .monitor-detail, .monitor-live-label, .monitor-note, .chart-caption, .messages:empty::before { color: var(--text-muted); }
     .monitor-kicker, .chart-value { color: var(--accent); }
     .monitor-panel pre { background: var(--log-bg); color: var(--text); }
-    .form-control::placeholder, textarea::placeholder { color: var(--text-muted) !important; }
-    .btn-outline-primary { color: var(--accent); border-color: var(--accent); }
+    .ui-input::placeholder, textarea::placeholder { color: var(--text-muted) !important; }
+    .ui-outline-primary { color: var(--accent); border-color: var(--accent); }
     .gpu-chart .grid { stroke: var(--border); }
     :root[data-theme="light"] .gpu-chart .line { stroke: #2857a1; }
-    :root[data-theme="light"] .btn-close-white { filter: none; }
     .settings-panel {
       position: fixed; inset: 0 0 0 auto; z-index: 1100; width: min(660px, 100vw);
       overflow-y: auto; background: var(--bg-2); color: var(--text); box-shadow: -20px 0 50px #0006;
@@ -490,7 +514,7 @@
     .settings-group h3 { font-size: .95rem; margin: 0 0 .8rem; }
     .setting-field { margin-top: .9rem; }
     .setting-field label { display: block; font-size: .78rem; font-weight: 700; overflow-wrap: anywhere; }
-    .setting-field .form-control { margin: .3rem 0; }
+    .setting-field .ui-input { margin: .3rem 0; }
     .setting-help { color: var(--text-muted); font-size: .75rem; overflow-wrap: anywhere; }
     .settings-notice { color: var(--text-muted); font-size: .8rem; line-height: 1.5; }
     .settings-status { font-size: .8rem; color: var(--text); margin-top: .75rem; }
@@ -500,12 +524,12 @@
     .sidebar .brand { padding-bottom: .5rem; border-bottom: 1px solid var(--border); }
     .sidebar .sidebar-toggle { padding-top: .5rem; }
     .sidebar .section > label { color: var(--text-muted); }
-    .sidebar .form-select, .sidebar .form-control { min-height: 36px; font-size: .85rem; }
+    .sidebar .ui-select, .sidebar .ui-input { min-height: 36px; font-size: .85rem; }
     .sidebar .model-meta { line-height: 1.5; font-size: .78rem; }
     .model-details summary { color: var(--text-muted); cursor: pointer; font-size: .75rem; }
     .model-details .model-meta { display: block; }
     .sidebar-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
-    .sidebar-actions .btn { min-height: 34px; font-size: .75rem; }
+    .sidebar-actions .ui-button { min-height: 34px; font-size: .75rem; }
     .sidebar-actions #stopBtn { grid-column: 1 / -1; }
     .sidebar-group { flex-shrink: 0; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); }
     .sidebar-group summary {
@@ -524,6 +548,25 @@
     .sidebar-group-content .stat .lbl { font-size: .7rem; }
     body.sidebar-collapsed .sidebar .sidebar-group { display: none; }
     body.sidebar-collapsed .sidebar .brand { border-bottom: 0; }
+    .widget-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; min-height: 2rem; }
+    .dashboard-widget { min-width: 0; border-radius: .85rem; transform-style: preserve-3d; transition: transform .18s, box-shadow .18s; }
+    .dashboard-widget .section { display: flex; flex-direction: column; gap: .55rem; }
+    .dashboard-widget .section > label { font-size: .72rem; font-weight: 700; letter-spacing: .1em; color: var(--studio-subtle); }
+    .dashboard-widget .ui-input, .dashboard-widget .ui-select { min-width: 0; min-height: 42px; }
+    .dashboard-widget:hover, .dashboard-widget:focus-within { transform: perspective(900px) rotateX(1deg) translateY(-2px); box-shadow: 0 8px 18px #0003; }
+    .dashboard-widget.dragging { opacity: .55; }
+    .widget-tools { display: flex; justify-content: flex-end; gap: .25rem; padding: 0 .1rem .25rem; }
+    .widget-tools button { display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); color: var(--text-muted); cursor: pointer; }
+    .widget-tools button:hover, .widget-tools button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+    .widget-handle { cursor: grab !important; touch-action: none; }
+    .widget-grid.drop-target { outline: 2px dashed var(--accent); outline-offset: 3px; border-radius: .5rem; }
+    body.sidebar-collapsed .sidebar .widget-grid { display: none; }
+    .node-map { display: grid; gap: .45rem; margin-top: .9rem; position: relative; }
+    .node-map.has-peers::before { content: ''; position: absolute; top: 2rem; bottom: 1.1rem; left: .4rem; width: 1px; background: var(--studio-line); }
+    .node-item { display: flex; justify-content: space-between; gap: .5rem; align-items: center; border: 1px solid var(--studio-line); border-radius: .6rem; padding: .5rem; font-size: .72rem; overflow-wrap: anywhere; }
+    .node-item span:first-child { min-width: 0; }
+    .node-branch { margin-left: 1rem; position: relative; }
+    .node-branch::before { content: ''; position: absolute; left: -.6rem; top: 50%; width: .6rem; height: 1px; background: var(--studio-line); }
     /* Inference Studio visual system */
     :root {
       --studio-line: #4a4b50; --studio-card: #303136; --studio-subtle: #a7abb5;
@@ -541,8 +584,8 @@
     .brand-title { font-size: 1.05rem; letter-spacing: -.025em; }
     .brand-sub { font-size: .57rem; font-weight: 700; letter-spacing: .12em; color: var(--studio-subtle); }
     .sidebar .section > label { font-size: .72rem; letter-spacing: .1em; color: var(--studio-subtle); }
-    .sidebar .form-select, .sidebar .form-control { min-height: 42px; border-radius: .65rem; }
-    .sidebar-actions .btn { min-height: 38px; border-radius: .6rem; }
+    .sidebar .ui-select, .sidebar .ui-input { min-height: 42px; border-radius: .65rem; }
+    .sidebar-actions .ui-button { min-height: 38px; border-radius: .6rem; }
     .sidebar-group { border-color: var(--studio-line); background: var(--studio-card); border-radius: .85rem; }
     .sidebar-group summary { min-height: 48px; padding: .65rem .8rem; }
     .sidebar-group-content { padding: .15rem .8rem .85rem; }
@@ -551,7 +594,7 @@
     .workspace-heading h5 { margin-top: .15rem; font-size: 1.05rem; letter-spacing: -.025em; }
     .workspace-heading { flex-shrink: 0; }
     .workspace-heading h5 { white-space: nowrap; }
-    .chat-header .badge { margin-left: .4rem; }
+    .chat-header .status-badge { margin-left: .4rem; }
     .sidebar-toggle-btn { border-radius: .65rem; flex-shrink: 0; }
     .main, .messages { background: var(--studio-bg); }
     .messages:empty::before {
@@ -586,7 +629,7 @@
     .activity-label { display: block; min-height: 2em; font-size: .72rem; color: var(--studio-subtle); }
     .activity-card .status-detail { border-top: 1px solid var(--studio-line); padding-top: .55rem; margin-top: .55rem; font-size: .73rem; }
     .activity-footnote { color: var(--studio-subtle); font-size: .7rem; padding: .35rem; }
-    .activity-footnote i { margin-right: .4rem; }
+    .activity-footnote .lucide { margin-right: .4rem; }
     .monitor-panel:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 45; height: 100dvh; }
     .monitor-panel.monitor-expanded:not([hidden]) { inset: 0; width: 100%; z-index: 1050; }
     :root:not([data-theme="light"]) {
@@ -599,8 +642,8 @@
       --studio-accent: #b4c6ff; --studio-bg: #191c23;
     }
     :root:not([data-theme="light"]) .brand-logo { background: linear-gradient(145deg, #657ed2, #806cb0); }
-    :root:not([data-theme="light"]) .btn-primary { background: #5268b0; }
-    :root:not([data-theme="light"]) .btn-primary:hover { background: #405493; }
+    :root:not([data-theme="light"]) .ui-primary { background: #5268b0; }
+    :root:not([data-theme="light"]) .ui-primary:hover { background: #405493; }
     :root:not([data-theme="light"]) .mode-tab.active { background: #40538e; border-color: #8b9ed4; }
     :root:not([data-theme="light"]) .activity-icon { background: #8799cf26; }
     .messages {
@@ -634,7 +677,7 @@
       border-radius: .65rem; padding: .55rem .7rem; font-size: .75rem; cursor: pointer;
     }
     .welcome-suggestions button:hover { border-color: var(--studio-accent); background: var(--bg-3); }
-    .welcome-suggestions i { color: var(--studio-accent); margin-right: .4rem; }
+    .welcome-suggestions .lucide { color: var(--studio-accent); margin-right: .4rem; }
     .sidebar .section { gap: .55rem; }
     .sidebar-group { box-shadow: 0 4px 18px #0000000a; }
     .sidebar-group[open] { border-color: var(--studio-accent); }
@@ -644,12 +687,13 @@
     .input-row textarea:focus { box-shadow: 0 0 0 3px #8b9ed42a; }
     .mode-tab { transition: background .2s, color .2s, border-color .2s; }
     @media (min-width: 769px) and (max-width: 1300px) {
-      .workspace-heading .workspace-eyebrow, .chat-header .ms-auto > label { display: none; }
+      .workspace-heading .workspace-eyebrow, .chat-header .ml-auto > label { display: none; }
       .chat-header { padding-left: 1rem; padding-right: 1rem; }
-      .chat-header .ms-auto { gap: .35rem !important; }
+      .chat-header .ml-auto { gap: .35rem !important; }
     }
     @media (max-width: 768px) {
       body.sidebar-collapsed.mobile-sidebar-open .sidebar .sidebar-group { display: block; }
+      body.sidebar-collapsed.mobile-sidebar-open .sidebar .widget-grid { display: grid; }
       .activity-panel:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(340px, 100vw); max-width: 100vw; box-shadow: -15px 0 40px #0008; }
       .activity-resize { display: none; }
       .chat-header { padding: .65rem .75rem; gap: .4rem; }
@@ -659,8 +703,8 @@
     }
     @media (max-width: 480px) {
       .chat-header #serverStatus { display: none; }
-      .chat-header .ms-auto > label { display: none; }
-      .chat-header .ms-auto { gap: .35rem !important; }
+      .chat-header .ml-auto > label { display: none; }
+      .chat-header .ml-auto { gap: .35rem !important; }
       .workspace-heading .workspace-eyebrow { display: none; }
       .workspace-heading h5 { font-size: .8rem; white-space: nowrap; }
       .chat-header .sidebar-toggle-btn { width: 32px; height: 34px; }
@@ -680,102 +724,108 @@
       <button id="mobileSidebarClose" class="sidebar-toggle-btn mobile-sidebar-close" type="button" aria-label="Close workspace menu"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
     </div>
 
-    <div class="section">
+    <div id="leftWidgetGrid" class="widget-grid" role="group" aria-label="Workspace widgets">
+    <div class="dashboard-widget" data-widget="model" data-title="Active model"><div class="section">
       <label for="model">ACTIVE MODEL</label>
-      <select id="model" class="form-select form-select-sm">
+      <select id="model" class="ui-select ui-select-sm">
         <option value="">Select a model</option>
       </select>
       <details id="modelDetails" class="model-details" hidden>
         <summary>Model details</summary>
         <div id="modelMeta" class="model-meta"></div>
       </details>
-    </div>
+    </div></div>
 
-    <div class="section">
+    <div class="dashboard-widget" data-widget="actions" data-title="Quick actions"><div class="section">
       <label>Quick actions</label>
       <div class="sidebar-actions">
-        <button id="refreshModels" class="btn btn-outline-secondary btn-sm" aria-label="Refresh models"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Refresh</button>
-        <button id="clearChat" class="btn btn-outline-secondary btn-sm"><i class="fas fa-trash me-1" aria-hidden="true"></i>Clear chat</button>
-        <button id="stopBtn" class="btn btn-outline-danger btn-sm" disabled><i class="fas fa-stop me-1" aria-hidden="true"></i>Stop generation</button>
+        <button id="refreshModels" class="ui-button ui-outline ui-button-sm" aria-label="Refresh models"><i data-lucide="refresh-cw" class="mr-1" aria-hidden="true"></i>Refresh</button>
+        <button id="clearChat" class="ui-button ui-outline ui-button-sm"><i data-lucide="trash-2" class="mr-1" aria-hidden="true"></i>Clear chat</button>
+        <button id="stopBtn" class="ui-button ui-outline-danger ui-button-sm" disabled><i data-lucide="square" class="mr-1" aria-hidden="true"></i>Stop generation</button>
       </div>
-    </div>
+    </div></div>
 
+    <div class="dashboard-widget" data-widget="pull" data-title="Pull model">
     <details class="sidebar-group" open>
-      <summary><i class="fas fa-download group-icon" aria-hidden="true"></i>Pull model<i class="fas fa-chevron-down group-chevron" aria-hidden="true"></i></summary>
+      <summary><i data-lucide="download" class="group-icon" aria-hidden="true"></i>Pull model<i data-lucide="chevron-down" class="group-chevron" aria-hidden="true"></i></summary>
       <div class="sidebar-group-content">
-      <div class="d-flex gap-2">
-        <input id="pullSearch" class="form-control form-control-sm" aria-label="Search Hugging Face Hub" placeholder="Search Hugging Face Hub…">
-        <button id="pullSearchBtn" class="btn btn-outline-secondary btn-sm" title="Search the Hub" aria-label="Search the Hub"><i class="fas fa-search" aria-hidden="true"></i></button>
+      <div class="flex gap-2">
+        <input id="pullSearch" class="ui-input ui-input-sm" aria-label="Search Hugging Face Hub" placeholder="Search Hugging Face Hub…">
+        <button id="pullSearchBtn" class="ui-button ui-outline ui-button-sm" title="Search the Hub" aria-label="Search the Hub"><i data-lucide="search" aria-hidden="true"></i></button>
       </div>
-      <select id="hubSelect" class="form-select form-select-sm mt-2" style="display:none;">
+      <select id="hubSelect" class="ui-select ui-select-sm mt-2" style="display:none;">
         <option value="">Select a model to pull…</option>
       </select>
-      <div class="d-flex gap-2 mt-2">
-        <button id="pullBtn" class="btn btn-outline-primary btn-sm flex-fill"><i class="fas fa-download me-1"></i>Pull selected</button>
+      <div class="flex gap-2 mt-2">
+        <button id="pullBtn" class="ui-button ui-outline-primary ui-button-sm flex-1"><i data-lucide="download" class="mr-1" aria-hidden="true"></i>Pull selected</button>
       </div>
       <div id="pullProgressWrap" style="display:none; margin-top:0.5rem;">
-        <div class="progress" style="height:6px;">
-          <div id="pullProgressBar" class="progress-bar" role="progressbar" style="width:0%"></div>
+        <div class="progress-track" style="height:6px;">
+          <div id="pullProgressBar" class="progress-value" role="progressbar" style="width:0%"></div>
         </div>
       </div>
-      <div id="pullStatus" class="small" style="color:var(--text-muted); font-size:0.75rem; display:none;"></div>
+      <div id="pullStatus" class="text-sm" style="color:var(--text-muted); font-size:0.75rem; display:none;"></div>
       </div>
     </details>
+    </div>
 
     <!-- Services remain available without opening the monitor. -->
+    <div class="dashboard-widget" data-widget="services" data-title="Services">
     <details class="sidebar-group">
-      <summary><i class="fas fa-cubes group-icon" aria-hidden="true"></i>Services<i class="fas fa-chevron-down group-chevron" aria-hidden="true"></i></summary>
+      <summary><i data-lucide="boxes" class="group-icon" aria-hidden="true"></i>Services<i data-lucide="chevron-down" class="group-chevron" aria-hidden="true"></i></summary>
       <div class="sidebar-group-content">
       <div id="servicesPanel" class="services-panel">
-        <div class="small" style="color:var(--text-muted)">Checking…</div>
+        <div class="text-sm" style="color:var(--text-muted)">Checking…</div>
       </div>
-      <button id="setupWizardBtn" class="btn btn-outline-secondary btn-sm mt-2 w-100">
-        <i class="fas fa-wrench me-1"></i>Setup wizard
+      <button id="setupWizardBtn" class="ui-button ui-outline ui-button-sm mt-2 w-full">
+        <i data-lucide="wrench" class="mr-1" aria-hidden="true"></i>Setup wizard
       </button>
       </div>
     </details>
+    </div>
+    </div>
 
     <div class="sidebar-toggle">
       <span class="sidebar-toggle-label">Collapse</span>
       <button id="sidebarToggleBtn" class="sidebar-toggle-btn" title="Toggle sidebar" aria-label="Toggle workspace sidebar">
-        <i class="fas fa-angle-left"></i><i class="fas fa-angle-right"></i>
+        <i data-lucide="chevron-left" class="collapse-icon" aria-hidden="true"></i><i data-lucide="chevron-right" class="expand-icon" aria-hidden="true"></i>
       </button>
     </div>
   </aside>
 
   <!-- Setup wizard modal -->
-  <div class="modal fade" id="setupWizardModal" tabindex="-1" aria-hidden="true">
+  <dialog class="wizard-dialog" id="setupWizardModal" aria-labelledby="setupWizardTitle">
     <div class="modal-dialog modal-dialog-scrollable">
       <div class="modal-content" style="background:var(--bg-2); color:var(--text); border:1px solid var(--border);">
         <div class="modal-header" style="border-color:var(--border);">
-          <h5 class="modal-title"><i class="fas fa-wrench me-2"></i>Sibling setup wizard</h5>
-          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+          <h5 class="modal-title" id="setupWizardTitle"><i data-lucide="wrench" class="mr-2" aria-hidden="true"></i>Sibling setup wizard</h5>
+          <button type="button" class="sidebar-toggle-btn" data-close-wizard aria-label="Close"><i data-lucide="x" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body" id="setupWizardBody">
-          <div class="small" style="color:var(--text-muted)">Loading…</div>
+          <div class="text-sm" style="color:var(--text-muted)">Loading…</div>
         </div>
         <div class="modal-footer" style="border-color:var(--border);">
-          <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
+          <button type="button" class="ui-button ui-secondary ui-button-sm" data-close-wizard>Close</button>
         </div>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Main -->
   <main class="main">
     <div class="chat-header">
       <button id="mobileSidebarToggle" class="sidebar-toggle-btn mobile-sidebar-btn" type="button" aria-label="Open workspace menu" aria-controls="workspaceSidebar" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="workspace-heading"><span class="workspace-eyebrow">YOUR WORKSPACE</span><h5>Chat studio</h5></div>
-      <span id="serverStatus" class="badge bg-secondary">Connecting…</span>
-      <div class="ms-auto d-flex align-items-center gap-2">
-        <label class="small mb-0" style="color:var(--text-muted)">Stream</label>
-        <div class="form-check form-switch mb-0">
-          <input class="form-check-input" type="checkbox" id="streamToggle" aria-label="Stream responses" checked>
+      <span id="serverStatus" class="status-badge status-neutral">Connecting…</span>
+      <div class="ml-auto flex items-center gap-2">
+        <label class="text-sm mb-0" style="color:var(--text-muted)">Stream</label>
+        <div class="switch-wrap switch-style mb-0">
+          <input class="switch-input" type="checkbox" id="streamToggle" aria-label="Stream responses" checked>
         </div>
         <button id="monitorToggle" class="sidebar-toggle-btn" type="button" aria-label="Open monitor" aria-expanded="false" aria-controls="monitorPanel" title="Logs and resources"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18M7 15l4-4 3 3 5-6"/></svg></button>
         <button id="activityToggle" class="sidebar-toggle-btn" type="button" aria-label="Open activity panel" aria-expanded="false" aria-controls="activityPanel" title="System overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM15 4v16M7 9h4M7 13h4"/></svg></button>
-        <button id="themeToggle" class="sidebar-toggle-btn" type="button" aria-label="Switch to light theme" title="Switch theme"><i class="fas fa-adjust" aria-hidden="true"></i></button>
-        <button id="settingsToggle" class="sidebar-toggle-btn" type="button" aria-label="Open settings" aria-expanded="false" aria-controls="settingsPanel" title="Server settings"><i class="fas fa-sliders" aria-hidden="true"></i></button>
+        <button id="themeToggle" class="sidebar-toggle-btn" type="button" aria-label="Switch to light theme" title="Switch theme"><i data-lucide="sun-moon" aria-hidden="true"></i></button>
+        <button id="settingsToggle" class="sidebar-toggle-btn" type="button" aria-label="Open settings" aria-expanded="false" aria-controls="settingsPanel" title="Server settings"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button>
       </div>
     </div>
 
@@ -784,23 +834,23 @@
       <h1>What would you like to explore?</h1>
       <p>Choose a model and start a conversation. Your inference stays under your control.</p>
       <div class="welcome-suggestions" aria-label="Prompt ideas">
-        <button type="button" data-prompt="Summarize the following text:&#10;"><i class="fas fa-align-left" aria-hidden="true"></i>Summarize</button>
-        <button type="button" data-prompt="Explain this concept: "><i class="fas fa-lightbulb" aria-hidden="true"></i>Explain</button>
-        <button type="button" data-prompt="Help me write code for: "><i class="fas fa-code" aria-hidden="true"></i>Write code</button>
+        <button type="button" data-prompt="Summarize the following text:&#10;"><i data-lucide="align-left" aria-hidden="true"></i>Summarize</button>
+        <button type="button" data-prompt="Explain this concept: "><i data-lucide="lightbulb" aria-hidden="true"></i>Explain</button>
+        <button type="button" data-prompt="Help me write code for: "><i data-lucide="code" aria-hidden="true"></i>Write code</button>
       </div>
     </div>
     <div id="messages" class="messages"></div>
 
     <div class="input-area">
       <div class="mode-tabs">
-        <button class="mode-tab active" data-mode="chat"><i class="fas fa-comments me-1"></i>Chat</button>
-        <button class="mode-tab" data-mode="image"><i class="fas fa-image me-1"></i>Image</button>
-        <button class="mode-tab" data-mode="video"><i class="fas fa-video me-1"></i>Video</button>
-        <button class="mode-tab" data-mode="audio"><i class="fas fa-volume-up me-1"></i>Audio</button>
+        <button class="mode-tab active" data-mode="chat"><i data-lucide="messages-square" class="mr-1" aria-hidden="true"></i>Chat</button>
+        <button class="mode-tab" data-mode="image"><i data-lucide="image" class="mr-1" aria-hidden="true"></i>Image</button>
+        <button class="mode-tab" data-mode="video"><i data-lucide="video" class="mr-1" aria-hidden="true"></i>Video</button>
+        <button class="mode-tab" data-mode="audio"><i data-lucide="volume-2" class="mr-1" aria-hidden="true"></i>Audio</button>
       </div>
       <div class="input-row">
         <textarea id="message" placeholder="Type your message here… (Enter to send, Shift+Enter for newline)"></textarea>
-        <button id="submit" class="btn btn-primary" aria-label="Send message"><i class="fas fa-paper-plane"></i></button>
+        <button id="submit" class="ui-button ui-primary" aria-label="Send message"><i data-lucide="send" aria-hidden="true"></i></button>
       </div>
       <div id="generationStatus" class="gen-status" style="display:none;"></div>
       <div class="input-hint" id="inputHint">Responses stream in real time. Reasoning models show their thinking.</div>
@@ -814,8 +864,10 @@
       <button id="activityClose" class="sidebar-toggle-btn" type="button" aria-label="Close system overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
     </div>
     <div class="activity-content">
+      <div id="rightWidgetGrid" class="widget-grid" role="group" aria-label="Overview widgets">
+      <div class="dashboard-widget" data-widget="health" data-title="Server health">
       <section class="activity-card">
-        <div class="activity-card-heading"><span class="activity-icon"><i class="fas fa-heartbeat" aria-hidden="true"></i></span><div><h3>Server health</h3><span>Current session</span></div></div>
+        <div class="activity-card-heading"><span class="activity-icon"><i data-lucide="activity" aria-hidden="true"></i></span><div><h3>Server health</h3><span>Current session</span></div></div>
         <div class="activity-grid">
           <div><span id="gpuLabel" class="activity-label">GPU used</span><strong id="gpuMem">—</strong></div>
           <div><span class="activity-label">Uptime</span><strong id="uptime">—</strong></div>
@@ -824,17 +876,30 @@
         <div id="queueStatus" class="status-detail">Queue status unavailable</div>
         <div id="backendStatus" class="status-detail">Checking backends…</div>
       </section>
+      </div>
+      <div class="dashboard-widget" data-widget="generation" data-title="Last generation">
       <section class="activity-card">
-        <div class="activity-card-heading"><span class="activity-icon accent"><i class="fas fa-chart-bar" aria-hidden="true"></i></span><div><h3>Last generation</h3><span id="genState">Waiting for a response</span></div></div>
+        <div class="activity-card-heading"><span class="activity-icon accent"><i data-lucide="chart-column" aria-hidden="true"></i></span><div><h3>Last generation</h3><span id="genState">Waiting for a response</span></div></div>
         <div class="activity-grid">
           <div><span class="activity-label">Tokens</span><strong id="tokens">—</strong></div>
           <div><span class="activity-label">Tokens / sec</span><strong id="tokPerSec">—</strong></div>
           <div><span class="activity-label">Elapsed</span><strong id="genTime">—</strong></div>
         </div>
       </section>
-      <div class="activity-footnote"><i class="fas fa-shield-alt" aria-hidden="true"></i> Running on your infrastructure</div>
+      </div>
+      <div class="dashboard-widget" data-widget="nodes" data-title="Network nodes">
+        <section class="activity-card">
+          <div class="activity-card-heading"><span class="activity-icon"><i data-lucide="network" aria-hidden="true"></i></span><div><h3>Network nodes</h3><span>Configured peers</span></div></div>
+          <div id="networkMap" class="node-map" aria-live="polite">Checking nodes…</div>
+          <div class="status-detail">Availability only; workloads are not distributed.</div>
+        </section>
+      </div>
+      </div>
+      <div class="activity-footnote"><i data-lucide="shield-check" aria-hidden="true"></i> Running on your infrastructure</div>
     </div>
   </aside>
+
+  <div id="widgetAnnouncement" class="sr-only" aria-live="polite"></div>
 
   <aside id="monitorPanel" class="monitor-panel" aria-label="Logs and resources" hidden>
     <div class="monitor-header">
@@ -878,8 +943,8 @@
       <p id="adminLoginHelp" class="settings-notice">Sign in as the server administrator.</p>
       <form id="adminLoginForm">
         <label for="adminPassword">Administrator password</label>
-        <input id="adminPassword" class="form-control" type="password" autocomplete="current-password" required>
-        <button class="btn btn-primary mt-2" type="submit">Sign in</button>
+        <input id="adminPassword" class="ui-input" type="password" autocomplete="current-password" required>
+        <button class="ui-button ui-primary mt-2" type="submit">Sign in</button>
         <div id="adminLoginStatus" class="settings-status" role="status"></div>
       </form>
     </div>
@@ -891,20 +956,20 @@
         <label><input id="enforceKeys" type="checkbox"> Require API keys for clients</label>
         <div id="keyList" class="setting-help mt-2">Loading keys…</div>
         <label for="clientName" class="mt-2">Client name</label>
-        <input id="clientName" class="form-control form-control-sm" maxlength="100">
-        <button id="createKey" class="btn btn-outline-secondary btn-sm mt-2" type="button">Generate API key</button>
+        <input id="clientName" class="ui-input ui-input-sm" maxlength="100">
+        <button id="createKey" class="ui-button ui-outline ui-button-sm mt-2" type="button">Generate API key</button>
         <div id="keyOutput" class="setting-help mt-2" role="status"></div>
-        <button id="adminLogout" class="btn btn-outline-secondary btn-sm mt-2" type="button">Sign out</button>
+        <button id="adminLogout" class="ui-button ui-outline ui-button-sm mt-2" type="button">Sign out</button>
       </section>
       <div id="settingsFields"><p class="settings-notice">Loading settings…</p></div>
-      <div class="settings-actions"><button id="settingsSave" class="btn btn-primary" type="submit" disabled>Save changes</button><span id="settingsStatus" class="settings-status" role="status"></span></div>
+      <div class="settings-actions"><button id="settingsSave" class="ui-button ui-primary" type="submit" disabled>Save changes</button><span id="settingsStatus" class="settings-status" role="status"></span></div>
     </form>
   </aside>
 
-  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-    integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
-    crossorigin="anonymous"></script>
-  <script src="/static/app.js?v=23"></script>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"
+    integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
+    crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="/static/app.js?v=31"></script>
 </body>
 
 </html>

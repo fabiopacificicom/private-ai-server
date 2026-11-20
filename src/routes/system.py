@@ -1,5 +1,6 @@
 import time
 import os
+import asyncio
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
@@ -8,8 +9,19 @@ import config
 import state
 from database import get_job_db
 from settings import list_settings, save_settings
+from node_discovery import parse_nodes, probe_node
 
 router = APIRouter()
+
+@router.get("/network/nodes", tags=["system"])
+async def network_nodes():
+    """Return health of explicitly configured local peers, without routing workloads."""
+    try:
+        nodes = parse_nodes(os.getenv("NETWORK_NODE_URLS", ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=500, detail=f"Invalid NETWORK_NODE_URLS: {exc}") from exc
+    results = await asyncio.gather(*(asyncio.to_thread(probe_node, node) for node in nodes))
+    return {"nodes": results}
 
 
 class SettingsUpdate(BaseModel):
