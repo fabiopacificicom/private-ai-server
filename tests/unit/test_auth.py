@@ -43,6 +43,37 @@ def test_keys_are_hashed_and_revocable(tmp_path):
     assert store.find_key(token) is None
 
 
+def test_key_enforcement_defaults_off_and_changes_only_on_admin_request(tmp_path, monkeypatch):
+    store = AuthStore(str(tmp_path / "auth.db"))
+    monkeypatch.setattr(auth, "_store", store)
+    app = FastAPI()
+    app.add_middleware(AuthMiddleware)
+    app.include_router(router)
+
+    @app.get("/resource")
+    async def resource():
+        return {"ok": True}
+
+    client = TestClient(app)
+    assert store.enforcement() is False
+    assert client.get("/resource").status_code == 200
+    store.setup("long test password")
+    assert store.enforcement() is False
+    headers = {"origin": "http://testserver", "x-requested-with": "PrivateAI"}
+    assert client.post("/auth/login", headers=headers, json={"password": "long test password"}).status_code == 200
+    assert client.get("/auth/enforcement").json()["enabled"] is False
+    key = client.post("/auth/keys", headers=headers, json={"name": "client"}).json()["key"]
+    assert store.enforcement() is False
+    assert client.put("/auth/enforcement", headers=headers, json={"enabled": True}).status_code == 200
+    client.cookies.clear()
+    assert client.get("/resource").status_code == 401
+    assert client.get("/resource", headers={"authorization": "Bearer " + key}).status_code == 200
+    assert client.post("/auth/login", headers=headers, json={"password": "long test password"}).status_code == 200
+    assert client.put("/auth/enforcement", headers=headers, json={"enabled": False}).status_code == 200
+    client.cookies.clear()
+    assert client.get("/resource").status_code == 200
+
+
 def test_admin_and_key_enforcement_and_stream_metrics(tmp_path, monkeypatch):
     store = AuthStore(str(tmp_path / "auth.db"))
     store.setup("long test password")
