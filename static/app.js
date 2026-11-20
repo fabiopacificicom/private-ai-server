@@ -1097,10 +1097,12 @@ function finishGenStats(stats, state, evalCount = null, evalDurationNs = 0) {
 // ------------------------------------------------------------------
 function buildPayload(userMessage) {
   const selectedModel = els.model.value;
-  const stream = els.stream.checked;
+  const scene = currentMode === 'scene';
+  const stream = !scene && els.stream.checked;
   return {
     model: selectedModel,
     stream: stream,
+    ...(scene ? { scene_3d: true } : {}),
     messages: [
       { role: 'system', content: 'You are a helpful assistant.' },
       ...conversation,
@@ -1201,12 +1203,22 @@ async function sendChat() {
         body: JSON.stringify(payload),
         signal: abortController.signal,
       });
-      if (!res.ok) throw new Error('HTTP ' + res.status);
+      if (!res.ok) {
+        const detail = await res.json().catch(() => ({}));
+        throw new Error(detail.detail || 'HTTP ' + res.status);
+      }
       const data = await res.json();
       fullText = (data.message && data.message.content) || '';
       evalCount = data.eval_count ?? null;
       evalDurationNs = data.eval_duration ?? 0;
       addMessage('assistant', fullText, '⚡ ' + (evalCount ?? '—') + ' tokens');
+      if (payload.scene_3d) {
+        const asset = (data.assets || []).find((item) =>
+          item.format === 'glb' && item.encoding === 'base64');
+        if (!asset || typeof asset.data !== 'string') throw new Error('Server response did not contain a GLB asset.');
+        const bytes = Uint8Array.from(atob(asset.data), (char) => char.charCodeAt(0));
+        await add3DMessage(new Blob([bytes], { type: 'model/gltf-binary' }), 'Generated 3D scene');
+      }
       conversation.push({ role: 'assistant', content: fullText });
       setGenStats(startedAt, evalCount, evalDurationNs);
     }
@@ -1246,6 +1258,62 @@ function addCopyButton(wrap, text) {
 // ------------------------------------------------------------------
 // Media generation (image / audio) — Level 2 sibling routing
 // ------------------------------------------------------------------
+let threeViewerModule;
+const modelUrls = new Set();
+
+async function add3DMessage(blob, label) {
+  const wrap = document.createElement('div');
+  wrap.className = 'msg assistant model-viewer-message';
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble';
+  const title = document.createElement('div');
+  title.textContent = label;
+  const viewer = document.createElement('div');
+  viewer.className = 'model-viewer';
+  const status = document.createElement('div');
+  status.className = 'gen-meta';
+  status.textContent = 'Loading 3D asset…';
+  bubble.append(title, viewer, status);
+  wrap.appendChild(bubble);
+  els.messages.appendChild(wrap);
+  updateWelcome();
+  scrollToBottom();
+  try {
+    threeViewerModule = await import('/static/three-viewer.js');
+    await threeViewerModule.renderGlb(viewer, blob);
+    if (!wrap.isConnected) return;
+    status.textContent = 'Drag to rotate · scroll or pinch to zoom';
+    const actions = document.createElement('div');
+    actions.className = 'model-viewer-actions';
+    const download = document.createElement('a');
+    const url = URL.createObjectURL(blob);
+    modelUrls.add(url);
+    download.href = url;
+    download.download = 'model.glb';
+    download.textContent = 'Download GLB';
+    actions.appendChild(download);
+    bubble.appendChild(actions);
+  } catch (error) {
+    console.error('Unable to render 3D asset:', error);
+    status.textContent = 'Could not render 3D asset: ' + error.message;
+  }
+}
+
+async function show3DSample() {
+  const button = document.getElementById('sample3d');
+  button.disabled = true;
+  try {
+    threeViewerModule = await import('/static/three-viewer.js');
+    const blob = await threeViewerModule.createSampleGlb();
+    await add3DMessage(blob, '3D sample · not model-generated');
+  } catch (error) {
+    console.error('Unable to create 3D sample:', error);
+    setGenStatus('Unable to create 3D sample: ' + error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function setGenStatus(msg, isError) {
   const el = document.getElementById('generationStatus');
   if (!el) return;
@@ -1424,6 +1492,10 @@ function setMode(mode) {
     els.message.placeholder = 'Type text to speak… (Enter to synthesize)';
     submit.innerHTML = '<i data-lucide="volume-2" aria-hidden="true"></i>';
     hint.textContent = 'Synthesizes speech via Olly Voice (:8766).';
+  } else if (mode === 'scene') {
+    els.message.placeholder = 'Describe a 3D scene… (Enter to generate)';
+    submit.innerHTML = '<i data-lucide="shapes" aria-hidden="true"></i>';
+    hint.textContent = 'The selected text model describes a primitive scene; the server returns a GLB. Streaming is disabled for this request.';
   } else {
     els.message.placeholder = 'Type your message here… (Enter to send, Shift+Enter for newline)';
     submit.innerHTML = '<i data-lucide="send" aria-hidden="true"></i>';
@@ -1474,80 +1546,114 @@ function setPullStatus(msg, isError) {
   if (!msg) status.style.display = 'none';
 }
 
-function setPullProgress(pct) {
-  const wrap = document.getElementById('pullProgressWrap');
-  const bar = document.getElementById('pullProgressBar');
-  if (pct == null) { wrap.style.display = 'none'; bar.style.width = '0%'; return; }
-  wrap.style.display = 'block';
-  bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
-}
+let refreshingPullJobs = false;
+let retryingPull = false;
+const pullJobStates = new Map();
 
-async function pullModel() {
-  const select = document.getElementById('hubSelect');
-  const model = select.value ? select.value.trim() : '';
-  if (!model) {
-    alert('Search the Hub and select a model to pull.');
-    return;
-  }
+async function startPull(model, quantize = 'auto', init = false) {
   setPullStatus('Starting pull of ' + model + '…');
-  setPullProgress(0);
-  document.getElementById('pullBtn').disabled = true;
   try {
     const res = await fetch('/pull', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: model, quantize: 'auto', init: false }),
+      body: JSON.stringify({ model, quantize, init }),
     });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
       throw new Error(errData.detail || 'Pull failed (HTTP ' + res.status + ')');
     }
-    const data = await res.json();
-    const jobId = data.job_id;
-    setPullStatus('Pulling… (job ' + jobId.slice(0, 8) + ')');
-
-    // Poll job progress
-    const poll = setInterval(async () => {
-      try {
-        const jres = await fetch('/jobs/' + jobId);
-        if (!jres.ok) throw new Error('HTTP ' + jres.status);
-        const job = await jres.json();
-        if (job.status === 'succeeded') {
-          clearInterval(poll);
-          setPullProgress(100);
-          setPullStatus('✅ Pulled ' + model);
-          document.getElementById('pullBtn').disabled = false;
-          select.value = '';
-          setPullProgress(null);
-          refreshModels();
-        } else if (job.status === 'failed') {
-          clearInterval(poll);
-          setPullProgress(null);
-          setPullStatus('❌ Failed: ' + (job.error || 'unknown error'), true);
-          document.getElementById('pullBtn').disabled = false;
-        } else {
-          // progress: prefer explicit progress, else bytes/total
-          let pct = job.progress-track;
-          if (pct == null && job.total_bytes) {
-            pct = (job.downloaded_bytes || 0) / job.total_bytes * 100;
-          }
-          if (pct != null) setPullProgress(Math.round(pct * 100));
-          const dl = job.downloaded_bytes || 0;
-          const gb = (dl / (1024 ** 3)).toFixed(2);
-          const total = job.total_bytes ? ' / ' + (job.total_bytes / (1024 ** 3)).toFixed(2) + ' GB' : '';
-          setPullStatus('Downloading… ' + gb + ' GB' + total);
-        }
-      } catch (e) {
-        clearInterval(poll);
-        setPullProgress(null);
-        setPullStatus('Error polling job: ' + e.message, true);
-        document.getElementById('pullBtn').disabled = false;
-      }
-    }, 1500);
+    await res.json();
+    setPullStatus('Pull accepted for ' + model + '.');
+    await refreshPullJobs();
   } catch (err) {
-    setPullProgress(null);
     setPullStatus('❌ ' + err.message, true);
-    document.getElementById('pullBtn').disabled = false;
+  }
+}
+
+async function pullModel() {
+  const model = document.getElementById('hubSelect').value.trim();
+  if (!model) {
+    setPullStatus('Search the Hub and select a model to pull.', true);
+    return;
+  }
+  const button = document.getElementById('pullBtn');
+  button.disabled = true;
+  try { await startPull(model); } finally { button.disabled = false; }
+}
+
+async function refreshPullJobs() {
+  if (refreshingPullJobs) return;
+  const container = document.getElementById('pullJobs');
+  if (container.contains(document.activeElement)) return;
+  refreshingPullJobs = true;
+  try {
+    const response = await fetch('/jobs');
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const jobs = (await response.json()).jobs.slice(0, 10);
+    const details = await Promise.all(jobs.map(async (job) => {
+      const result = await fetch('/jobs/' + encodeURIComponent(job.id));
+      if (!result.ok) throw new Error('Job ' + job.id.slice(0, 8) + ': HTTP ' + result.status);
+      return result.json();
+    }));
+    if (details.some((job) => job.status === 'succeeded' &&
+        ['running', 'queued'].includes(pullJobStates.get(job.id)))) refreshModels();
+    details.forEach((job) => pullJobStates.set(job.id, job.status));
+    container.replaceChildren();
+    for (const job of details) {
+      const card = document.createElement('div');
+      card.className = 'model-meta';
+      const title = document.createElement('strong');
+      title.textContent = job.model;
+      card.appendChild(title);
+      const state = document.createElement('div');
+      state.textContent = job.status + ' · ' + job.id.slice(0, 8);
+      card.appendChild(state);
+      if (job.status === 'running' || job.status === 'queued') {
+        const progress = document.createElement('progress');
+        progress.max = 1;
+        progress.setAttribute('aria-label', 'Download progress for ' + job.model);
+        progress.style.width = '100%';
+        if (typeof job.progress === 'number' && job.total_bytes > 0) {
+          progress.value = Math.max(0, Math.min(1, job.progress));
+        }
+        card.appendChild(progress);
+        const bytes = document.createElement('div');
+        bytes.textContent = 'Cached: ' + ((job.downloaded_bytes || 0) / (1024 ** 3)).toFixed(2) +
+          ' GiB' + (job.total_bytes > 0 ? ' / ~' + (job.total_bytes / (1024 ** 3)).toFixed(2) + ' GiB (estimated)' : ' · total unknown');
+        card.appendChild(bytes);
+      }
+      if (job.status === 'failed') {
+        const error = document.createElement('div');
+        error.textContent = job.error || 'Pull failed; no error details available.';
+        error.style.color = 'var(--danger)';
+        card.appendChild(error);
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'ui-button ui-outline ui-button-sm';
+        retry.textContent = 'Retry / resume';
+        retry.disabled = retryingPull || details.some((other) =>
+          other.model === job.model && (other.status === 'running' || other.status === 'queued'));
+        retry.addEventListener('click', async () => {
+          retryingPull = true;
+          retry.disabled = true;
+          try { await startPull(job.model, job.quantize || 'auto', Boolean(job.init)); }
+          finally { retryingPull = false; await refreshPullJobs(); }
+        });
+        card.appendChild(retry);
+      }
+      if (job.status === 'succeeded' && job.local_path) {
+        const path = document.createElement('div');
+        path.textContent = job.local_path;
+        path.style.overflowWrap = 'anywhere';
+        card.appendChild(path);
+      }
+      container.appendChild(card);
+    }
+    if (!details.length) container.textContent = 'No recent pulls.';
+  } catch (error) {
+    container.textContent = 'Unable to load pull jobs: ' + error.message;
+  } finally {
+    refreshingPullJobs = false;
   }
 }
 
@@ -1584,6 +1690,9 @@ function init() {
 
   document.getElementById('refreshModels').addEventListener('click', refreshModels);
   document.getElementById('clearChat').addEventListener('click', () => {
+    if (threeViewerModule) threeViewerModule.disposeViewers();
+    modelUrls.forEach((url) => URL.revokeObjectURL(url));
+    modelUrls.clear();
     els.messages.innerHTML = '';
     updateWelcome();
     conversation = [];
@@ -1593,6 +1702,7 @@ function init() {
     document.getElementById('genState').textContent = 'Waiting for a response';
   });
   document.getElementById('pullBtn').addEventListener('click', pullModel);
+  document.getElementById('sample3d').addEventListener('click', show3DSample);
   document.getElementById('pullSearchBtn').addEventListener('click', searchHub);
   document.getElementById('pullSearch').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); searchHub(); }
@@ -1610,6 +1720,8 @@ function init() {
   els.model.addEventListener('change', updateModelMeta);
 
   refreshModels();
+  refreshPullJobs();
+  setInterval(refreshPullJobs, 3000);
   setInterval(refreshHealth, 2000);
   refreshNodes();
   setInterval(refreshNodes, 30000);

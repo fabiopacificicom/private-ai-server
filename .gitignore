@@ -12,6 +12,8 @@ jobs.db
 test_jobs.db
 .vscode/
 E*
+!static/vendor/three/examples/
+!static/vendor/three/examples/jsm/exporters/
 .venv-wsl/
 # PyInstaller build output (root only — desktop/dist is the installer frontend)
 /build/

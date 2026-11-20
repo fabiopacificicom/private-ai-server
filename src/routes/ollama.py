@@ -23,7 +23,7 @@ from pydantic import BaseModel
 import config
 import state
 from loader import load_model
-from routes.chat import _chat_non_streaming, _stream_chat
+from routes.chat import _chat_non_streaming, _chat_with_scene, _stream_chat
 from routes.models import list_models
 from schemas import ChatRequest
 from utils import with_timeout, gpu_cleanup_fn
@@ -41,6 +41,7 @@ class OllamaChatRequest(BaseModel):
     messages: List[OllamaMessage]
     stream: bool = False
     options: Optional[Dict[str, Any]] = None  # temperature, num_predict, etc.
+    scene_3d: bool = False
 
 
 def _extract_options(options: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -93,8 +94,16 @@ async def ollama_chat(request: OllamaChatRequest):
         temperature=opts.get("temperature", 0.7),
         stream=request.stream,
         timeout=timeout_s,
+        scene_3d=request.scene_3d,
     )
 
+    if request.scene_3d:
+        if request.stream:
+            raise HTTPException(status_code=400, detail="3D scene generation does not support streaming.")
+        result = await with_timeout(_chat_with_scene(chat_req), timeout_s, gpu_cleanup_fn)
+        response = _ollama_response(request.model, result["message"]["content"], stats=result)
+        response["assets"] = result["assets"]
+        return response
     if request.stream:
         # Ollama streams NDJSON (one JSON object per line, no "data:" prefix)
         async def _ndjson():

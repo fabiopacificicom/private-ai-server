@@ -84,8 +84,17 @@ pip install -r requirements.txt
 2. **Start the server:**
 
 ```powershell
-python -m uvicorn app:app --host 0.0.0.0 --port 8005
+.\start-server.ps1
 ```
+
+The Windows launcher starts or restarts this project's server using `.venv` and
+binds to `0.0.0.0:8005` by default. It refuses to stop an unrelated process or
+interrupt active inference or pulls. Override with `-BindAddress 127.0.0.1`
+and/or `-Port 8005`. Explicit environment variables such as `HF_HOME` remain
+inherited. Binding all interfaces exposes the API to reachable network clients;
+enable API-key enforcement and use a trusted HTTPS proxy where appropriate.
+For servers started by other launchers, stop them separately before using this
+script.
 
 ### Desktop App & Installer (Tauri)
 
@@ -538,6 +547,39 @@ The voice server sends text (and optionally audio) to `/chat` or `/chat/multimod
 **Get specific job status**
 
 Poll this endpoint to track download progress after calling `/pull`.
+The web UI's Pull model section also shows recent jobs, errors, cached bytes,
+and estimated progress when the total is known. Retry / resume starts a new
+pull using the same options; Hugging Face may reuse cached files. An unknown
+total is shown as indeterminate. Cache size is an estimate and can include
+files from other revisions.
+
+### Text-model 3D scenes
+
+The chat's **3D sample** button displays a locally generated demonstration GLB;
+it is not model output. Drag to rotate and scroll or pinch to zoom. The viewer
+accepts self-contained GLB 2.0 blobs up to 50 MiB, and the download link saves
+the same GLB for use by other clients. It does not fetch external model assets.
+Select **3D scene** in chat to ask a text model to describe a scene made of
+boxes, low-poly spheres and cylinders. The server validates the description
+and encodes it as a GLB; it never executes model-generated code. Models vary in
+their ability to follow the schema, and an invalid response returns HTTP 502.
+Image-to-3D inference is not yet implemented.
+
+API clients can use `POST /chat` or `POST /api/chat` with `scene_3d: true`
+and `stream: false`. Example:
+
+```json
+{"model":"your-local-model","messages":[{"role":"user","content":"A blue box on a pedestal"}],"scene_3d":true,"stream":false}
+```
+
+The normal response includes `message.content` plus `assets`, for example
+`[{"type":"model","format":"glb","mime_type":"model/gltf-binary","encoding":"base64","data":"..."}]`.
+Decode `assets[0].data` from base64 and load the resulting GLB with a compatible
+viewer, such as Three.js `GLTFLoader`. The scene is limited to 64 primitives;
+streaming 3D requests return HTTP 400. Existing requests are unchanged.
+
+The locally shipped Three.js assets can be rebuilt with `npm install` followed
+by `npm run build:3d`; Node.js is not needed to run the server.
 
 ---
 

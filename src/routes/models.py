@@ -378,6 +378,16 @@ def _register_gguf(model_name: str) -> dict:
     return {"status": "accepted", "job_id": job_id}
 
 
+def _download_size(info: Any, filename: Optional[str]) -> Optional[int]:
+    """Return the requested file sizes only when all are known."""
+    files = [s for s in (getattr(info, "siblings", []) or [])
+             if not filename or getattr(s, "rfilename", None) == filename]
+    sizes = [getattr(s, "size", None) for s in files]
+    if not sizes or any(size is None for size in sizes):
+        return None
+    return sum(size for size in sizes if size is not None) or None
+
+
 async def _background_pull(job_id: str, model_name: str, quant: str, init: bool,
                            hf_file: Optional[str] = None) -> None:
     db = get_job_db()
@@ -405,8 +415,8 @@ async def _background_pull(job_id: str, model_name: str, quant: str, init: bool,
         size_bytes: Optional[int] = None
         try:
             if config.model_info is not None:
-                info = await asyncio.to_thread(config.model_info, repo_id)
-                size_bytes = sum(getattr(s, "size", 0) or 0 for s in (getattr(info, "siblings", []) or []))
+                info = await asyncio.to_thread(config.model_info, repo_id, files_metadata=True)
+                size_bytes = _download_size(info, filename)
         except Exception:
             config.log.exception("Could not probe size for %s", model_name)
         db.update_job(job_id, {"total_bytes": size_bytes})
@@ -446,8 +456,8 @@ async def _background_pull(job_id: str, model_name: str, quant: str, init: bool,
         if size_bytes is None:
             try:
                 if config.model_info is not None:
-                    info = await asyncio.to_thread(config.model_info, repo_id)
-                    size_bytes = sum(getattr(s, "size", 0) or 0 for s in (getattr(info, "siblings", []) or []))
+                    info = await asyncio.to_thread(config.model_info, repo_id, files_metadata=True)
+                    size_bytes = _download_size(info, filename)
             except Exception:
                 pass
 

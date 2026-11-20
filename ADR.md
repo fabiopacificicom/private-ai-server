@@ -95,7 +95,7 @@ The server must:
 - **Frontend:** Web UI served by the server (`static/` — Chat / Image / Audio) plus a
   Tauri v2 desktop app (`desktop/`) that doubles as an NSIS installer with a guided
   setup wizard. The web UI uses prebuilt Tailwind CSS and loads Lucide icons
-  from a pinned CDN. FastAPI
+  from a pinned CDN. Three.js is shipped locally for interactive GLB viewing. FastAPI
   auto-generated OpenAPI docs are available at `/docs`.
 - **Backend:** Python 3.10+, FastAPI, uvicorn.
 - **Database:** SQLite (via `src/database.py`, a `JobDatabase` class) for persistent
@@ -183,6 +183,11 @@ The server must:
   *Chosen:* a vanilla JS UI served by FastAPI at `/`. Tailwind CSS is built during
   development and the compiled stylesheet is shipped with the server, so runtime
   deployments do not require Node.js.
+- **Local 3D asset viewer.** Three.js renders self-contained GLB files in the
+  browser; 3D model inference remains a separate service and is not yet integrated.
+- **Text-model scene tool.** An opt-in chat request asks the text model for
+  bounded primitive scene data, validates it without executing code, and returns
+  a self-contained GLB asset. Image-to-3D inference remains a separate service.
 - **Explicit peer visibility without distributed inference.**
   Administrators may configure local IP URLs to probe for health and display in
   the dashboard. No network scanning, credential forwarding, or workload routing

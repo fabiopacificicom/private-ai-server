@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import queue
 import time
@@ -22,6 +23,7 @@ from schemas import ChatRequest, MultimodalChatRequest
 from utils import with_timeout, gpu_cleanup_fn
 import rust_core_runtime as rrt
 from long_context import compress_messages, effective_max_context, estimate_tokens
+from scene3d import SCENE_PROMPT, parse_scene, build_glb
 
 router = APIRouter()
 
@@ -488,6 +490,23 @@ async def _chat_non_streaming(request: ChatRequest, model_name: str) -> dict:
     return await asyncio.to_thread(generate_response, request, model_name, prompt, backend)
 
 
+async def _chat_with_scene(request: ChatRequest) -> dict:
+    """Ask the selected text model for a scene and attach the validated GLB."""
+    messages = [{"role": "system", "content": SCENE_PROMPT}] + list(request.messages)
+    scene_request = request.model_copy(update={"messages": messages, "scene_3d": False})
+    result = await _chat_non_streaming(scene_request, request.model)
+    try:
+        scene = parse_scene(result["message"]["content"])
+        glb = build_glb(scene)
+    except (ValueError, KeyError, TypeError) as exc:
+        config.log.warning("Invalid 3D scene from model %s: %s", request.model, exc)
+        raise HTTPException(status_code=502, detail=f"Model returned an invalid 3D scene: {exc}") from exc
+    result["message"]["content"] = scene["message"]
+    result["assets"] = [{"type": "model", "format": "glb", "mime_type": "model/gltf-binary",
+                         "encoding": "base64", "data": base64.b64encode(glb).decode("ascii")}]
+    return result
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -515,6 +534,10 @@ async def chat(request: ChatRequest):
     if not 1 <= timeout_s <= 600:
         raise HTTPException(status_code=400, detail="Timeout must be 1–600 seconds.")
 
+    if request.scene_3d:
+        if request.stream:
+            raise HTTPException(status_code=400, detail="3D scene generation does not support streaming.")
+        return await with_timeout(_chat_with_scene(request), timeout_s, gpu_cleanup_fn)
     if request.stream:
         return StreamingResponse(
             _stream_chat(request.model, request.messages, request.max_tokens, request.temperature),

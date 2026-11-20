@@ -686,12 +686,37 @@
     .activity-grid strong { font-size: 1rem; letter-spacing: -.02em; }
     .input-row textarea:focus { box-shadow: 0 0 0 3px #8b9ed42a; }
     .mode-tab { transition: background .2s, color .2s, border-color .2s; }
+    .model-viewer { width: min(460px, 72vw); height: 300px; border-radius: .7rem; overflow: hidden; background: #1d2432; }
+    .model-viewer canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+    .model-viewer canvas:focus-visible { outline: 3px solid var(--studio-accent); outline-offset: -3px; }
+    .model-viewer-message { max-width: 100%; }
+    .model-viewer-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin-top: .6rem; }
+    @keyframes panel-enter-right {
+      from { opacity: .7; transform: perspective(1200px) translateX(100%) rotateY(-7deg); }
+      to { opacity: 1; transform: perspective(1200px) translateX(0) rotateY(0); }
+    }
+    @keyframes panel-enter-left {
+      from { opacity: .7; transform: perspective(1200px) translateX(-100%) rotateY(7deg); }
+      to { opacity: 1; transform: perspective(1200px) translateX(0) rotateY(0); }
+    }
+    .activity-panel:not([hidden]), .monitor-panel:not([hidden]) {
+      transform-origin: right center;
+      animation: panel-enter-right .3s ease-out both;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .activity-panel:not([hidden]), .monitor-panel:not([hidden]), body.mobile-sidebar-open .sidebar {
+        animation: none;
+      }
+      .dashboard-widget { transition: none; }
+      .dashboard-widget:hover, .dashboard-widget:focus-within { transform: none; }
+    }
     @media (min-width: 769px) and (max-width: 1300px) {
       .workspace-heading .workspace-eyebrow, .chat-header .ml-auto > label { display: none; }
       .chat-header { padding-left: 1rem; padding-right: 1rem; }
       .chat-header .ml-auto { gap: .35rem !important; }
     }
     @media (max-width: 768px) {
+      body.mobile-sidebar-open .sidebar { transform-origin: left center; animation: panel-enter-left .3s ease-out both; }
       body.sidebar-collapsed.mobile-sidebar-open .sidebar .sidebar-group { display: block; }
       body.sidebar-collapsed.mobile-sidebar-open .sidebar .widget-grid { display: grid; }
       .activity-panel:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(340px, 100vw); max-width: 100vw; box-shadow: -15px 0 40px #0008; }
@@ -708,6 +733,9 @@
       .workspace-heading .workspace-eyebrow { display: none; }
       .workspace-heading h5 { font-size: .8rem; white-space: nowrap; }
       .chat-header .sidebar-toggle-btn { width: 32px; height: 34px; }
+    }
+    @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
+      body.mobile-sidebar-open .sidebar { animation: none; }
     }
   </style>
 </head>
@@ -759,12 +787,8 @@
       <div class="flex gap-2 mt-2">
         <button id="pullBtn" class="ui-button ui-outline-primary ui-button-sm flex-1"><i data-lucide="download" class="mr-1" aria-hidden="true"></i>Pull selected</button>
       </div>
-      <div id="pullProgressWrap" style="display:none; margin-top:0.5rem;">
-        <div class="progress-track" style="height:6px;">
-          <div id="pullProgressBar" class="progress-value" role="progressbar" style="width:0%"></div>
-        </div>
-      </div>
       <div id="pullStatus" class="text-sm" style="color:var(--text-muted); font-size:0.75rem; display:none;"></div>
+      <div id="pullJobs" aria-label="Recent pull jobs" style="display:grid; gap:.6rem; margin-top:.75rem;"></div>
       </div>
     </details>
     </div>
@@ -847,6 +871,8 @@
         <button class="mode-tab" data-mode="image"><i data-lucide="image" class="mr-1" aria-hidden="true"></i>Image</button>
         <button class="mode-tab" data-mode="video"><i data-lucide="video" class="mr-1" aria-hidden="true"></i>Video</button>
         <button class="mode-tab" data-mode="audio"><i data-lucide="volume-2" class="mr-1" aria-hidden="true"></i>Audio</button>
+        <button class="mode-tab" data-mode="scene"><i data-lucide="shapes" class="mr-1" aria-hidden="true"></i>3D scene</button>
+        <button id="sample3d" class="ui-button ui-outline ui-button-sm" type="button" title="Show a sample 3D asset"><i data-lucide="box" class="mr-1" aria-hidden="true"></i>3D sample</button>
       </div>
       <div class="input-row">
         <textarea id="message" placeholder="Type your message here… (Enter to send, Shift+Enter for newline)"></textarea>
@@ -969,7 +995,8 @@
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script src="/static/app.js?v=31"></script>
+  <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js"}}</script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 
 </html>

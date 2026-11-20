@@ -9,6 +9,7 @@ class ChatRequest(BaseModel):
     temperature: float = 0.7
     stream: bool = False
     timeout: Optional[int] = 600
+    scene_3d: bool = False
 
 
 class MultimodalMessage(BaseModel):

@@ -136,6 +136,8 @@ def _main() -> None:
     parser.add_argument("--host", default=os.getenv("HOST", "0.0.0.0"))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8005")))
     args = parser.parse_args()
+    app.state.bind_host = args.host
+    app.state.bind_port = args.port
 
     import uvicorn
 

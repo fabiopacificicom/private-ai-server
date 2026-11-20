@@ -157,6 +157,14 @@ class TestMonitor:
         }]
 
 class TestSettings:
+    def test_listener_settings_reflect_launch_arguments(self, admin_client, monkeypatch):
+        monkeypatch.setattr(_app_module.app.state, "bind_host", "127.0.0.1", raising=False)
+        monkeypatch.setattr(_app_module.app.state, "bind_port", 8123, raising=False)
+        response = admin_client.get("/settings")
+        values = {item["name"]: item for item in response.json()["settings"]}
+        assert values["HOST"]["current"] == "127.0.0.1"
+        assert values["PORT"]["current"] == "8123"
+
     def test_settings_validate_and_persist(self, admin_client, monkeypatch, tmp_path):
         from pathlib import Path
         import routes.system as system
@@ -169,6 +177,45 @@ class TestSettings:
         assert json.loads(env.read_text(encoding="utf-8"))["MAX_CACHE_MODELS"] == "3"
         response = admin_client.put("/settings", json={"values": {"MAX_CACHE_MODELS": "0"}})
         assert response.status_code == 400
+
+
+@pytest.mark.parametrize("endpoint", ["/chat", "/api/chat"])
+def test_opt_in_scene_appends_glb_without_changing_normal_chat(client, monkeypatch, endpoint):
+    import base64
+    import json
+    import routes.chat as chat_route
+    scene = {"message": "A block", "objects": [
+        {"shape": "box", "position": [0, 0, 0], "scale": [1, 1, 1],
+         "rotation": [0, 0, 0], "color": "#abcdef"}
+    ]}
+
+    async def fake_completion(request, model_name):
+        assert "create_3d_scene" in request.messages[0]["content"]
+        return {"message": {"role": "assistant", "content": json.dumps(scene)}}
+
+    monkeypatch.setattr(chat_route, "_chat_non_streaming", fake_completion)
+    payload = {"model": "test", "messages": [{"role": "user", "content": "a block"}],
+               "stream": False, "scene_3d": True}
+    response = client.post(endpoint, json=payload)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["message"]["content"] == "A block"
+    assert base64.b64decode(result["assets"][0]["data"]).startswith(b"glTF")
+    payload["stream"] = True
+    assert client.post(endpoint, json=payload).status_code == 400
+
+
+def test_invalid_scene_is_reported_as_error(client, monkeypatch):
+    import routes.chat as chat_route
+
+    async def invalid_completion(request, model_name):
+        return {"message": {"content": "not JSON"}}
+
+    monkeypatch.setattr(chat_route, "_chat_non_streaming", invalid_completion)
+    response = client.post("/chat", json={"model": "test", "messages": [],
+                                          "scene_3d": True})
+    assert response.status_code == 502
+    assert "invalid 3D scene" in response.json()["detail"]
 
 
 def test_clear_cooldown_admin_validation(admin_client):

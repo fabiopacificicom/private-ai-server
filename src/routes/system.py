@@ -2,7 +2,7 @@ import time
 import os
 import asyncio
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 import config
@@ -31,9 +31,15 @@ class SettingsUpdate(BaseModel):
 
 
 @router.get("/settings", tags=["system"])
-async def get_settings():
+async def get_settings(request: Request):
     """Return current and saved non-secret configuration values."""
-    return {"settings": list_settings()}
+    items = list_settings()
+    for item in items:
+        if item["name"] == "HOST":
+            item["current"] = getattr(request.app.state, "bind_host", "Unknown (external launcher)")
+        elif item["name"] == "PORT":
+            item["current"] = str(getattr(request.app.state, "bind_port", "Unknown (external launcher)"))
+    return {"settings": items}
 
 
 @router.put("/settings", tags=["system"])
