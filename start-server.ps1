@@ -116,8 +116,8 @@ if ($listeners.Count -gt 0) {
     } catch {
         throw "Cannot check server activity on port $Port; no process was stopped. $($_.Exception.Message)"
     }
-    if ($health.infer_active -or $health.scene_evaluation_active -or $health.downloads_active -gt 0 -or $health.downloads_queued -gt 0) {
-        throw "Server has active inference, 3D evaluations or pull jobs; wait for them before restarting."
+    if ($health.infer_active -or $health.scene_evaluation_active -or $health.pipeline_active -or $health.downloads_active -gt 0 -or $health.downloads_queued -gt 0) {
+        throw "Server has active inference, 3D pipelines, evaluations or pull jobs; wait for them before restarting."
     }
     foreach ($processId in $processIds) {
         Stop-Process -Id $processId

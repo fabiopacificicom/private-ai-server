@@ -49,7 +49,8 @@ READ_TIMEOUT: float = 180.0
 
 def _http_post(url: str, body: bytes, content_type: str,
                connect_timeout: float = CONNECT_TIMEOUT,
-               read_timeout: float = READ_TIMEOUT) -> Tuple[bytes, Dict[str, str]]:
+               read_timeout: float = READ_TIMEOUT,
+               extra_headers: Dict[str, str] | None = None) -> Tuple[bytes, Dict[str, str]]:
     """POST a body to a sibling and return (body_bytes, headers).
 
     Uses a short connect timeout and a separate longer read timeout so an
@@ -67,9 +68,10 @@ def _http_post(url: str, body: bytes, content_type: str,
     try:
         conn = conn_cls(host, port, timeout=connect_timeout)
         try:
-            conn.request("POST", path, body=body,
-                         headers={"Content-Type": content_type,
-                                  "Content-Length": str(len(body))})
+            headers = {"Content-Type": content_type, "Content-Length": str(len(body))}
+            if extra_headers:
+                headers.update(extra_headers)
+            conn.request("POST", path, body=body, headers=headers)
             # Extend the socket read timeout now that we're connected
             conn.sock.settimeout(read_timeout)
             resp = conn.getresponse()
@@ -100,13 +102,17 @@ def _maybe_detail(data: bytes) -> str:
 
 def proxy_binary(url: str, payload: Dict[str, Any],
                  connect_timeout: float = CONNECT_TIMEOUT,
-                 read_timeout: float = READ_TIMEOUT) -> Tuple[bytes, Dict[str, str]]:
+                 read_timeout: float = READ_TIMEOUT,
+                 extra_headers: Dict[str, str] | None = None) -> Tuple[bytes, Dict[str, str]]:
     """POST a JSON payload to a sibling and return (raw_bytes, response_headers).
 
     Used for image generation (Open Fantasia), which returns raw image bytes
     (not JSON). Raises SiblingUnavailable on connection failure or non-2xx.
     """
     body = json.dumps(payload).encode("utf-8")
+    if extra_headers:
+        return _http_post(url, body, "application/json", connect_timeout=connect_timeout,
+                          read_timeout=read_timeout, extra_headers=extra_headers)
     return _http_post(url, body, "application/json",
                       connect_timeout=connect_timeout, read_timeout=read_timeout)
 

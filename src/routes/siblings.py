@@ -13,6 +13,10 @@ Sibling contracts (confirmed against the running services):
 from typing import Any, Dict
 
 import asyncio
+import json
+import os
+import sys
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -20,6 +24,7 @@ import base64
 import config
 from scene3d import save_glb
 from schemas import ImageTo3DResponse, TextTo3DResponse
+import pipeline_resources
 
 from classify import check_services
 from siblings import (
@@ -34,6 +39,114 @@ from siblings import (
 )
 
 router = APIRouter(tags=["siblings"])
+
+async def _reservation_post(path: str, payload: dict, token: str | None = None) -> dict:
+    """Call the image service reservation protocol without exposing its token."""
+    url = config.IMAGE_SERVER_URL.rstrip("/") + path
+    headers = {"X-Reservation-Token": token} if token else None
+    raw, _ = await asyncio.to_thread(proxy_binary, url, payload, extra_headers=headers)
+    return json.loads(raw)
+
+
+@asynccontextmanager
+async def _pipeline_reservation():
+    """Queue coordinated work and reserve Fantasia until its 3D stage completes."""
+    timeout = int(os.getenv("PIPELINE_QUEUE_TIMEOUT_SECONDS", "600"))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    try:
+        await asyncio.wait_for(pipeline_resources.pipeline_lock.acquire(), timeout)
+    except asyncio.TimeoutError as exc:
+        raise HTTPException(503, "Pipeline queue timed out waiting for another 3D request.") from exc
+    token = None
+    renew_task = None
+    try:
+        while True:
+            try:
+                request = asyncio.create_task(_reservation_post("/reservations", {"ttl_seconds": 3600}))
+                try:
+                    response = await asyncio.shield(request)
+                except asyncio.CancelledError:
+                    try:
+                        response = await request
+                        token = response.get("token")
+                    except (SiblingUnavailable, ValueError):
+                        config.log.info("Cancelled reservation request did not acquire a lease")
+                    raise
+                token = response["token"]
+                if not isinstance(token, str) or not token:
+                    raise ValueError("Invalid reservation token")
+                break
+            except SiblingResponseError as exc:
+                if exc.status != 503 or "busy or reserved" not in exc.detail.lower():
+                    raise HTTPException(502, f"Image service reservation failed: {exc.detail}") from exc
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    raise HTTPException(503, "Pipeline queue timed out waiting for Open Fantasia.") from exc
+                await asyncio.sleep(min(2, remaining))
+            except (SiblingUnavailable, ValueError, KeyError) as exc:
+                raise HTTPException(503, "Open Fantasia reservation unavailable; update and start the image service.") from exc
+
+        async def renew():
+            while True:
+                await asyncio.sleep(60)
+                await _reservation_post("/reservations/renew", {"ttl_seconds": 3600}, token)
+
+        renew_task = asyncio.create_task(renew())
+        yield token, deadline, renew_task
+    finally:
+        primary_error = sys.exc_info()[0] is not None
+        try:
+            if renew_task is not None:
+                renew_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    try:
+                        await renew_task
+                    except Exception:
+                        config.log.exception("Open Fantasia reservation renewal failed")
+            if token:
+                try:
+                    await _reservation_post("/reservations/release", {}, token)
+                except (SiblingUnavailable, ValueError) as exc:
+                    config.log.error("Could not release Open Fantasia reservation: %s", exc)
+                    if not primary_error:
+                        raise HTTPException(503, "Pipeline completed but could not release the image service reservation.") from exc
+        finally:
+            pipeline_resources.pipeline_lock.release()
+
+
+async def _wait_for_pipeline_memory(deadline: float, renew_task: asyncio.Task) -> None:
+    try:
+        await pipeline_resources.wait_for_resources(deadline)
+    except TimeoutError as exc:
+        raise HTTPException(503, f"Pipeline queue timed out: {exc}") from exc
+    except (OSError, KeyError, ValueError, RuntimeError) as exc:
+        config.log.exception("Could not check pipeline resources")
+        raise HTTPException(503, "Could not check pipeline memory resources.") from exc
+    if renew_task.done():
+        raise HTTPException(503, "Open Fantasia reservation could not be renewed.")
+
+
+async def _coordinated_conversion(image: bytes, media_type: str, deadline: float,
+                                  renew_task: asyncio.Task) -> dict:
+    """Wait for memory and retry when the 3D service is already occupied."""
+    while True:
+        await _wait_for_pipeline_memory(deadline, renew_task)
+        task = asyncio.create_task(_convert_image_to_3d(image, media_type))
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            try:
+                await task
+            finally:
+                raise
+        except HTTPException as exc:
+            if exc.status_code != 409:
+                raise
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise HTTPException(503, "Pipeline queue timed out waiting for the 3D service.") from exc
+            await asyncio.sleep(min(2, remaining))
 
 
 class ImageGenerationOptions(BaseModel):
@@ -120,7 +233,8 @@ async def image_to_3d(request: Request):
             raise HTTPException(status_code=413, detail="Image exceeds the 8 MiB limit.")
     if not chunks:
         raise HTTPException(status_code=400, detail="Image is empty.")
-    return await _convert_image_to_3d(bytes(chunks), content_type)
+    async with _pipeline_reservation() as (_, deadline, renew_task):
+        return await _coordinated_conversion(bytes(chunks), content_type, deadline, renew_task)
 
 
 @router.post(
@@ -145,25 +259,35 @@ async def text_to_3d(request: TextTo3DRequest):
     """Generate one intermediate image, then return it and a persisted GLB."""
     if not request.prompt.strip():
         raise HTTPException(status_code=400, detail="Prompt must not be blank.")
-    payload = {"prompt": request.prompt, "count": 1, "enhance": False,
-               **request.image_options.model_dump(exclude_none=True)}
-    try:
-        image_response = await generate_image(payload)
-    except HTTPException as exc:
-        raise HTTPException(status_code=exc.status_code, detail=f"Image generation failed: {exc.detail}") from exc
-    media_type = image_response.media_type.split(";", 1)[0].lower()
-    if media_type not in ("image/png", "image/jpeg", "image/webp"):
-        raise HTTPException(status_code=502, detail="Image service returned an unsupported image type.")
-    image = image_response.body
-    if not image or len(image) > 8 * 1024 * 1024:
-        raise HTTPException(status_code=502, detail="Image service returned an empty or oversized image.")
-    try:
-        result = await _convert_image_to_3d(image, media_type)
-    except HTTPException as exc:
-        raise HTTPException(status_code=exc.status_code, detail=f"3D conversion failed: {exc.detail}") from exc
-    result["image"] = {"mime_type": media_type, "encoding": "base64",
-                       "data": base64.b64encode(image).decode("ascii")}
-    return result
+    async with _pipeline_reservation() as (token, deadline, renew_task):
+        payload = {"prompt": request.prompt, "count": 1, "enhance": False, "release_after": True,
+                   **request.image_options.model_dump(exclude_none=True)}
+        await _wait_for_pipeline_memory(deadline, renew_task)
+        started = asyncio.get_running_loop().time()
+        image_task = asyncio.create_task(_generate_image(payload, token))
+        try:
+            image_response = await asyncio.shield(image_task)
+        except asyncio.CancelledError:
+            try:
+                await image_task
+            finally:
+                raise
+        except HTTPException as exc:
+            raise HTTPException(status_code=exc.status_code, detail=f"Image generation failed: {exc.detail}") from exc
+        deadline += asyncio.get_running_loop().time() - started
+        media_type = image_response.media_type.split(";", 1)[0].lower()
+        if media_type not in ("image/png", "image/jpeg", "image/webp"):
+            raise HTTPException(status_code=502, detail="Image service returned an unsupported image type.")
+        image = image_response.body
+        if not image or len(image) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=502, detail="Image service returned an empty or oversized image.")
+        try:
+            result = await _coordinated_conversion(image, media_type, deadline, renew_task)
+        except HTTPException as exc:
+            raise HTTPException(status_code=exc.status_code, detail=f"3D conversion failed: {exc.detail}") from exc
+        result["image"] = {"mime_type": media_type, "encoding": "base64",
+                           "data": base64.b64encode(image).decode("ascii")}
+        return result
 
 
 @router.post(
@@ -181,12 +305,20 @@ async def text_to_3d(request: TextTo3DRequest):
     },
 )
 async def generate_image(payload: Dict[str, Any]):
+    return await _generate_image(payload)
+
+
+async def _generate_image(payload: Dict[str, Any], reservation_token: str | None = None):
     cfg = get_sibling_config("imagegen")
     if not cfg:
         raise HTTPException(status_code=400, detail="Unknown imagegen service.")
     url = cfg["url"].rstrip("/") + "/generate"
     try:
-        body, headers = await asyncio.to_thread(proxy_binary, url, payload)
+        if reservation_token:
+            body, headers = await asyncio.to_thread(proxy_binary, url, payload,
+                                                    extra_headers={"X-Reservation-Token": reservation_token})
+        else:
+            body, headers = await asyncio.to_thread(proxy_binary, url, payload)
     except SiblingResponseError as e:
         config.log.warning("Image service returned %s: %s", e.status, e.detail)
         raise HTTPException(status_code=e.status if 400 <= e.status < 500 else 502,

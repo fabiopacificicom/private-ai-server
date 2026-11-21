@@ -1716,7 +1716,7 @@ async function generateImage3D() {
   const stats = startGenStats();
   let state = 'Completed';
   els.submit.disabled = true;
-  setGenStatus('Generating a 3D model from ' + file.name + '…');
+  setGenStatus('Queued or generating a 3D model from ' + file.name + '…');
   try {
     const response = await fetch('/image-to-3d', {
       method: 'POST', headers: { 'Content-Type': file.type }, body: file,
@@ -1751,7 +1751,7 @@ async function generateText3D() {
   els.submit.disabled = true;
   addMessage('user', prompt);
   els.message.value = '';
-  setGenStatus('Generating an image, then converting it to 3D…');
+  setGenStatus('Queued or generating an image, then converting it to 3D…');
   try {
     const response = await fetch('/text-to-3d', {
       method: 'POST',

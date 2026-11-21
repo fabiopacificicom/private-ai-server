@@ -340,7 +340,32 @@ def test_scene_persistence_failure_is_reported(client, monkeypatch):
     assert response.json()["detail"] == "Could not save generated 3D scene."
 
 
-def test_image_to_3d_proxies_and_persists_asset(client, monkeypatch, tmp_path):
+@pytest.fixture
+def coordinated_3d(monkeypatch):
+    import routes.siblings as siblings_route
+    calls = []
+
+    async def reservation(path, payload, token=None):
+        calls.append((path, token))
+        return {"token": "test-token"} if path == "/reservations" else {"released": True}
+
+    async def ready(deadline, renewal):
+        return None
+
+    monkeypatch.setattr(siblings_route, "_reservation_post", reservation)
+    monkeypatch.setattr(siblings_route, "_wait_for_pipeline_memory", ready)
+    return calls
+
+
+def test_health_reports_active_pipeline(client, monkeypatch):
+    import pipeline_resources
+    lock = mock.Mock()
+    lock.locked.return_value = True
+    monkeypatch.setattr(pipeline_resources, "pipeline_lock", lock)
+    assert client.get("/health").json()["pipeline_active"] is True
+
+
+def test_image_to_3d_proxies_and_persists_asset(client, monkeypatch, tmp_path, coordinated_3d):
     import base64
     import routes.siblings as siblings_route
     import scene3d
@@ -359,7 +384,7 @@ def test_image_to_3d_proxies_and_persists_asset(client, monkeypatch, tmp_path):
                        headers={"content-type": "image/png"}).status_code == 413
 
 
-def test_image_to_3d_surfaces_sibling_client_errors(client, monkeypatch):
+def test_image_to_3d_surfaces_sibling_client_errors(client, monkeypatch, coordinated_3d):
     import routes.siblings as siblings_route
     from siblings import SiblingResponseError
 
@@ -372,15 +397,15 @@ def test_image_to_3d_surfaces_sibling_client_errors(client, monkeypatch):
     assert response.json()["detail"] == "Invalid or unsupported image."
 
 
-def test_text_to_3d_returns_intermediate_image_and_glb(client, monkeypatch):
+def test_text_to_3d_returns_intermediate_image_and_glb(client, monkeypatch, coordinated_3d):
     import base64
     import routes.siblings as siblings_route
     from fastapi import Response
 
     calls = []
 
-    async def generate(payload):
-        calls.append(payload)
+    async def generate(payload, token):
+        calls.append((payload, token))
         return Response(content=b"image-bytes", media_type="image/png")
 
     async def convert(image, media_type):
@@ -388,38 +413,101 @@ def test_text_to_3d_returns_intermediate_image_and_glb(client, monkeypatch):
         assert media_type == "image/png"
         return {"model": "stabilityai/TripoSR", "assets": [{"format": "glb", "id": "test.glb"}]}
 
-    monkeypatch.setattr(siblings_route, "generate_image", generate)
+    monkeypatch.setattr(siblings_route, "_generate_image", generate)
     monkeypatch.setattr(siblings_route, "_convert_image_to_3d", convert)
     result = client.post("/text-to-3d", json={"prompt": "teapot", "image_options": {"steps": 4}})
     assert result.status_code == 200
-    assert calls == [{"prompt": "teapot", "count": 1, "enhance": False, "steps": 4}]
+    assert calls == [({"prompt": "teapot", "count": 1, "enhance": False, "release_after": True, "steps": 4}, "test-token")]
+    assert coordinated_3d == [("/reservations", None), ("/reservations/release", "test-token")]
     assert base64.b64decode(result.json()["image"]["data"]) == b"image-bytes"
     assert result.json()["assets"][0]["id"] == "test.glb"
 
 
-def test_text_to_3d_reports_failed_stage(client, monkeypatch):
+def test_text_to_3d_reports_failed_stage(client, monkeypatch, coordinated_3d):
     import routes.siblings as siblings_route
     from fastapi import HTTPException, Response
 
-    async def fail_image(payload):
+    async def fail_image(payload, token):
         raise HTTPException(503, "image server unavailable")
 
-    monkeypatch.setattr(siblings_route, "generate_image", fail_image)
+    monkeypatch.setattr(siblings_route, "_generate_image", fail_image)
     response = client.post("/text-to-3d", json={"prompt": "teapot"})
     assert response.status_code == 503
     assert response.json()["detail"] == "Image generation failed: image server unavailable"
 
-    async def generate(payload):
+    async def generate(payload, token):
         return Response(content=b"image", media_type="image/png")
 
     async def fail_conversion(image, media_type):
         raise HTTPException(502, "conversion failed")
 
-    monkeypatch.setattr(siblings_route, "generate_image", generate)
+    monkeypatch.setattr(siblings_route, "_generate_image", generate)
     monkeypatch.setattr(siblings_route, "_convert_image_to_3d", fail_conversion)
     response = client.post("/text-to-3d", json={"prompt": "teapot"})
     assert response.status_code == 502
     assert response.json()["detail"] == "3D conversion failed: conversion failed"
+    assert coordinated_3d[-1] == ("/reservations/release", "test-token")
+
+
+def test_pipeline_reservation_waits_for_busy_fantasia(monkeypatch):
+    import asyncio
+    import routes.siblings as siblings_route
+    from siblings import SiblingResponseError
+
+    calls = []
+
+    async def reservation(path, payload, token=None):
+        calls.append(path)
+        if calls.count("/reservations") == 1:
+            raise SiblingResponseError(503, "Server busy or reserved.")
+        return {"token": "token"} if path == "/reservations" else {"released": True}
+
+    async def immediate_sleep(_):
+        pass
+
+    monkeypatch.setattr(siblings_route, "_reservation_post", reservation)
+    monkeypatch.setattr(siblings_route.asyncio, "sleep", immediate_sleep)
+    async def run():
+        async with siblings_route._pipeline_reservation() as (token, _, _):
+            assert token == "token"
+    asyncio.run(run())
+    assert calls == ["/reservations", "/reservations", "/reservations/release"]
+
+
+def test_pipeline_reservations_serialize_concurrent_requests(monkeypatch):
+    import asyncio
+    import routes.siblings as siblings_route
+
+    calls = []
+
+    async def reservation(path, payload, token=None):
+        calls.append(path)
+        return {"token": "token"} if path == "/reservations" else {"released": True}
+
+    monkeypatch.setattr(siblings_route, "_reservation_post", reservation)
+    monkeypatch.setattr(siblings_route.pipeline_resources, "pipeline_lock", asyncio.Lock())
+
+    async def run():
+        entered = asyncio.Event()
+        finish = asyncio.Event()
+        async def first():
+            async with siblings_route._pipeline_reservation():
+                entered.set()
+                await finish.wait()
+        async def second():
+            await entered.wait()
+            async with siblings_route._pipeline_reservation():
+                calls.append("second")
+        one = asyncio.create_task(first())
+        two = asyncio.create_task(second())
+        await entered.wait()
+        await asyncio.sleep(.01)
+        assert calls == ["/reservations"]
+        finish.set()
+        await asyncio.gather(one, two)
+    asyncio.run(run())
+    assert calls == ["/reservations", "/reservations/release",
+                     "/reservations", "second", "/reservations/release"]
 
 
 def test_openapi_documents_3d_input_output_and_chat_modes(client):

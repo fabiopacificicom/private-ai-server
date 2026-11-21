@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 import config
 import state
+import pipeline_resources
 from database import get_job_db
 from settings import list_settings, save_settings
 from node_discovery import parse_nodes, probe_node
@@ -134,6 +135,7 @@ async def health():
         "downloads_queued": queued,
         "infer_active": _q.get("active"),
         "scene_evaluation_active": evaluation_running(),
+        "pipeline_active": pipeline_resources.pipeline_lock.locked(),
         "infer_queued": _q.get("queued"),
         "infer_active_since": _q.get("active_since"),
         "torch_version": getattr(config.torch, "__version__", None) if config.torch else None,

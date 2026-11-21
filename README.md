@@ -698,6 +698,15 @@ and the persisted GLB in `assets` using the same structure as `/image-to-3d`.
 The endpoint requests exactly one image and disables prompt enhancement.
 Both services must be available; errors identify the failing stage. Visual
 quality depends on the generated image and TripoSR's reconstruction.
+Both 3D routes queue behind other 3D requests, reserve Open Fantasia, and wait
+for sufficient free physical RAM, commit headroom, and GPU memory before 3D
+conversion. The coordinated image request releases its image model; ordinary
+image requests retain the model. Open Fantasia must support the reservations
+API. Queue waits default to 600 seconds and can be changed through Settings
+or `PIPELINE_QUEUE_TIMEOUT_SECONDS`; `PIPELINE_MIN_RAM_MIB` and
+`PIPELINE_MIN_VRAM_MIB` default to 4096 MiB each. Settings require a restart.
+Memory thresholds are admission checks, not guarantees: unrelated processes
+do not honor the reservation and can allocate memory after the check.
 In the web UI, choose **Text to 3D**, enter a prompt, and send it to display
 both the intermediate image and the generated model. Set **3D image model** to
 an image-service model alias or ID, or leave it blank for the service default.
