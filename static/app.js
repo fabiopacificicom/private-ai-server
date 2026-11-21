@@ -7,6 +7,8 @@ let conversation = [];
 let abortController = null;
 let genStartTime = null;
 let currentMode = 'chat'; // 'chat' | 'image' | 'video' | 'audio'
+let paiEnabled = false;
+let paiPending = null;
 let nodeRefreshInFlight = false;
 
 const els = {
@@ -244,19 +246,80 @@ function renderIcons() {
 // ------------------------------------------------------------------
 (function () {
   const btn = document.getElementById('sidebarToggleBtn');
+  const sidebar = document.getElementById('workspaceSidebar');
+  const handle = document.getElementById('sidebarResize');
   if (!btn) return;
+  let preferredWidth = 280;
+  function updateToggle() {
+    const collapsed = document.body.classList.contains('sidebar-collapsed');
+    const label = (collapsed ? 'Expand' : 'Collapse') + ' workspace sidebar';
+    btn.setAttribute('aria-expanded', String(!collapsed));
+    btn.setAttribute('aria-label', label);
+    btn.title = label;
+  }
+  function setWidth(value, save) {
+    if (save) preferredWidth = Math.max(240, Math.min(480, Math.round(value)));
+    const activity = document.getElementById('activityPanel');
+    const activityWidth = !activity.hidden && window.innerWidth > 768 ? activity.getBoundingClientRect().width : 0;
+    const max = Math.max(240, Math.min(480, Math.floor(window.innerWidth - activityWidth - 320)));
+    const width = Math.min(max, preferredWidth);
+    sidebar.style.setProperty('--sidebar-width', width + 'px');
+    handle.setAttribute('aria-valuemax', String(max));
+    handle.setAttribute('aria-valuenow', String(width));
+    if (save) {
+      try { localStorage.setItem('pai-sidebar-width', String(preferredWidth)); }
+      catch (error) { console.warn('Could not save sidebar width:', error); }
+    }
+  }
   // Restore persisted state
   try {
     if (localStorage.getItem('pai-sidebar-collapsed') === '1') {
       document.body.classList.add('sidebar-collapsed');
     }
-  } catch (e) { /* ignore */ }
+    const savedWidth = Number(localStorage.getItem('pai-sidebar-width'));
+    if (savedWidth >= 240 && savedWidth <= 480) preferredWidth = savedWidth;
+  } catch (error) { console.warn('Could not restore sidebar preferences:', error); }
+  updateToggle();
+  setWidth(preferredWidth, false);
   btn.addEventListener('click', () => {
     const collapsed = document.body.classList.toggle('sidebar-collapsed');
+    updateToggle();
     try {
       localStorage.setItem('pai-sidebar-collapsed', collapsed ? '1' : '0');
-    } catch (e) { /* ignore */ }
+    } catch (error) { console.warn('Could not save sidebar state:', error); }
   });
+  handle.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    const startX = event.clientX;
+    const startWidth = sidebar.getBoundingClientRect().width;
+    document.body.classList.add('sidebar-resizing');
+    handle.setPointerCapture(event.pointerId);
+    function move(moveEvent) { setWidth(startWidth + moveEvent.clientX - startX, true); }
+    function end() {
+      document.body.classList.remove('sidebar-resizing');
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      handle.removeEventListener('lostpointercapture', end);
+    }
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+    handle.addEventListener('lostpointercapture', end);
+  });
+  handle.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      setWidth(sidebar.getBoundingClientRect().width + (event.key === 'ArrowLeft' ? -20 : 20), true);
+    }
+  });
+  window.addEventListener('resize', () => setWidth(preferredWidth, false));
+  ['activityToggle', 'activityClose'].forEach((id) => {
+    document.getElementById(id).addEventListener('click', () => {
+      requestAnimationFrame(() => setWidth(preferredWidth, false));
+    });
+  });
+  requestAnimationFrame(() => setWidth(preferredWidth, false));
 })();
 
 (function () {
@@ -1135,9 +1198,9 @@ function setupGenerationOptions() {
   temperature.addEventListener('input', save);
 }
 
-function buildPayload(options) {
+function buildPayload(options, route = null) {
   const selectedModel = els.model.value;
-  const scene = currentMode === 'scene';
+  const scene = route === 'scene' || (!route && currentMode === 'scene');
   const stream = !scene && els.stream.checked;
   return {
     model: selectedModel,
@@ -1151,7 +1214,7 @@ function buildPayload(options) {
   };
 }
 
-async function sendChat() {
+async function sendChat(route = null) {
   const text = els.message.value.trim();
   if (!text) return;
   if (!els.model.value) {
@@ -1179,7 +1242,7 @@ async function sendChat() {
   const stats = startGenStats(() => [evalCount, evalDurationNs]);
   const startedAt = stats.startedAt;
 
-  const payload = buildPayload(options);
+  const payload = buildPayload(options, route);
   abortController = new AbortController();
 
   try {
@@ -1329,7 +1392,7 @@ async function add3DMessage(blob, label) {
   try {
     threeViewerModule = await import('/static/three-viewer.js?v=2');
     await threeViewerModule.renderGlb(viewer, blob);
-    if (!wrap.isConnected) return;
+    if (!wrap.isConnected) return false;
     status.textContent = 'Drag to rotate · scroll or pinch to zoom';
     const actions = document.createElement('div');
     actions.className = 'model-viewer-actions';
@@ -1341,9 +1404,11 @@ async function add3DMessage(blob, label) {
     download.textContent = 'Download GLB';
     actions.appendChild(download);
     bubble.appendChild(actions);
+    return true;
   } catch (error) {
     console.error('Unable to render 3D asset:', error);
     status.textContent = 'Could not render 3D asset: ' + error.message;
+    return false;
   }
 }
 
@@ -1524,7 +1589,7 @@ function addMediaMessage(kind, blob, url, meta) {
   scrollToBottom();
 }
 
-async function generateImage() {
+async function generateImage(routed = false) {
   const prompt = els.message.value.trim();
   if (!prompt) { setGenStatus('Enter a prompt for image generation.', true); return; }
   const stats = startGenStats();
@@ -1534,7 +1599,7 @@ async function generateImage() {
   els.submit.disabled = true;
   addMessage('user', prompt);
   els.message.value = '';
-  const selectedModel = els.model.value;
+  const selectedModel = routed ? null : els.model.value;
   try {
     const res = await fetch('/generate', {
       method: 'POST',
@@ -1561,7 +1626,7 @@ async function generateImage() {
   }
 }
 
-async function generateVideo() {
+async function generateVideo(routed = false) {
   const prompt = els.message.value.trim();
   if (!prompt) { setGenStatus('Enter a prompt for video generation.', true); return; }
   const stats = startGenStats();
@@ -1571,7 +1636,7 @@ async function generateVideo() {
   els.submit.disabled = true;
   addMessage('user', prompt);
   els.message.value = '';
-  const selectedModel = els.model.value;
+  const selectedModel = routed ? null : els.model.value;
   try {
     const res = await fetch('/video', {
       method: 'POST',
@@ -1598,7 +1663,7 @@ async function generateVideo() {
   }
 }
 
-async function generateAudio() {
+async function generateAudio(routed = false) {
   const text = els.message.value.trim();
   if (!text) { setGenStatus('Enter text to synthesize speech.', true); return; }
   const stats = startGenStats();
@@ -1608,7 +1673,7 @@ async function generateAudio() {
   els.submit.disabled = true;
   addMessage('user', text);
   els.message.value = '';
-  const selectedModel = els.model.value;
+  const selectedModel = routed ? null : els.model.value;
   try {
     const res = await fetch('/tts', {
       method: 'POST',
@@ -1660,6 +1725,56 @@ async function generateImage3D() {
     state = 'Failed';
     console.error('Image-to-3D failed:', error);
     setGenStatus('Image-to-3D failed: ' + error.message, true);
+    if (paiEnabled) addMessage('assistant', 'Image-to-3D failed: ' + error.message);
+  } finally {
+    finishGenStats(stats, state);
+    els.submit.disabled = false;
+  }
+}
+
+async function generateText3D() {
+  const prompt = els.message.value.trim();
+  if (!prompt) { setGenStatus('Enter a prompt for text-to-3D generation.', true); return; }
+  const stats = startGenStats();
+  let state = 'Completed';
+  els.submit.disabled = true;
+  addMessage('user', prompt);
+  els.message.value = '';
+  setGenStatus('Generating an image, then converting it to 3D…');
+  try {
+    const response = await fetch('/text-to-3d', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt }),
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(typeof error.detail === 'string' ? error.detail : 'Pipeline failed (HTTP ' + response.status + ')');
+    }
+    const data = await response.json();
+    const image = data.image;
+    if (!image || image.encoding !== 'base64' || typeof image.data !== 'string' ||
+        !['image/png', 'image/jpeg', 'image/webp'].includes(image.mime_type)) {
+      throw new Error('Server response did not contain a supported image.');
+    }
+    const asset = (data.assets || []).find((item) => item.format === 'glb' && item.encoding === 'base64');
+    if (!asset) throw new Error('Server response did not contain a GLB asset.');
+    threeViewerModule = await import('/static/three-viewer.js?v=2');
+    const modelBlob = threeViewerModule.assetToBlob(asset);
+    const imageBytes = Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0));
+    const imageBlob = new Blob([imageBytes], { type: image.mime_type });
+    const imageUrl = URL.createObjectURL(imageBlob);
+    modelUrls.add(imageUrl);
+    addMediaMessage('image', imageBlob, imageUrl, 'Generated image · Open Fantasia');
+    if (!await add3DMessage(modelBlob, 'Generated 3D model · TripoSR')) {
+      throw new Error('The 3D model was generated but could not be displayed.');
+    }
+    setGenStatus('Image and 3D model generated; the 3D model was saved.');
+  } catch (error) {
+    state = 'Failed';
+    console.error('Text-to-3D failed:', error);
+    setGenStatus('Text-to-3D failed: ' + error.message, true);
+    addMessage('assistant', 'Error: ' + error.message);
   } finally {
     finishGenStats(stats, state);
     els.submit.disabled = false;
@@ -1670,12 +1785,18 @@ function setMode(mode) {
   currentMode = mode;
   updateWelcome();
   const imageLabel = document.getElementById('image3dLabel');
+  document.getElementById('image3dActions').hidden = !paiEnabled && mode !== 'image3d';
+  document.getElementById('clearPaiImage').hidden = !document.getElementById('image3dInput').files.length;
   imageLabel.hidden = mode !== 'image3d';
   imageLabel.style.display = mode === 'image3d' ? 'block' : 'none';
   els.message.style.display = mode === 'image3d' ? 'none' : '';
-  document.querySelectorAll('.mode-tab').forEach((tab) => {
+  document.querySelectorAll('.mode-tab[data-mode]').forEach((tab) => {
+    tab.hidden = paiEnabled;
     tab.classList.toggle('active', tab.dataset.mode === mode);
+    tab.setAttribute('aria-pressed', String(!paiEnabled && tab.dataset.mode === mode));
   });
+  const selectedTab = document.querySelector('.mode-tab[data-mode="' + mode + '"]');
+  document.getElementById('currentModeLabel').textContent = paiEnabled ? 'PAI routing' : selectedTab.textContent.trim();
   const hint = document.getElementById('inputHint');
   const submit = els.submit;
   if (mode === 'image') {
@@ -1697,13 +1818,73 @@ function setMode(mode) {
   } else if (mode === 'image3d') {
     submit.innerHTML = '<i data-lucide="box" aria-hidden="true"></i>';
     hint.textContent = 'Converts an image via the local TripoSR service. Transparent or plain-background objects work best.';
+  } else if (mode === 'text3d') {
+    els.message.placeholder = 'Describe an object to generate as a 3D model… (Enter to generate)';
+    submit.innerHTML = '<i data-lucide="sparkles" aria-hidden="true"></i>';
+    hint.textContent = 'Open Fantasia generates an image, then TripoSR converts it to 3D. Uses the image service’s default model.';
   } else {
     els.message.placeholder = 'Type your message here… (Enter to send, Shift+Enter for newline)';
     submit.innerHTML = '<i data-lucide="send" aria-hidden="true"></i>';
     hint.textContent = 'Responses stream in real time. Reasoning models show their thinking.';
   }
+  if (paiEnabled) {
+    imageLabel.hidden = false;
+    imageLabel.style.display = 'block';
+    els.message.style.display = '';
+    els.message.placeholder = 'Ask or describe what you want to create…';
+    submit.innerHTML = '<i data-lucide="send" aria-hidden="true"></i>';
+    hint.textContent = 'PAI chooses a pipeline using the selected chat model.';
+  }
   setGenStatus('');
   renderIcons();
+}
+
+async function executePaiRoute(route, prompt) {
+  paiPending = null;
+  document.getElementById('paiChoices').hidden = true;
+  els.message.value = prompt;
+  if (route === 'chat' || route === 'scene') return sendChat(route);
+  if (route === 'image') return generateImage(true);
+  if (route === 'video') return generateVideo(true);
+  if (route === 'audio') return generateAudio(true);
+  if (route === 'image3d') return generateImage3D();
+  if (route === 'text3d') return generateText3D();
+}
+
+async function routePai() {
+  const text = els.message.value.trim();
+  const file = document.getElementById('image3dInput').files[0];
+  if (!text && !file) return;
+  if (!els.model.value) { setGenStatus('Select a local chat model for PAI routing.', true); return; }
+  const prompt = paiPending ? paiPending.prompt : text;
+  const clarification = paiPending ? text : '';
+  els.submit.disabled = true;
+  setGenStatus('Classifying with the selected local model…');
+  try {
+    const response = await fetch('/route-intent', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: els.model.value, prompt: prompt || 'Convert this image to 3D', has_image: !!file, clarification }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Routing failed (HTTP ' + response.status + ')');
+    setGenStatus('');
+    if (data.route === 'clarify' || data.route === '3d_choice') {
+      paiPending = { prompt: (prompt || 'Convert this image to 3D') +
+        (clarification ? '\n\nClarification: ' + clarification : '') };
+      els.message.value = '';
+      addMessage('assistant', data.route === '3d_choice'
+        ? 'Which 3D pipeline: primitive scene or image then 3D?' : data.question);
+      document.getElementById('paiChoices').hidden = data.route !== '3d_choice';
+      return;
+    }
+    await executePaiRoute(data.route, (prompt || 'Convert this image to 3D') +
+      (clarification ? '\n\nClarification: ' + clarification : ''));
+  } catch (error) {
+    setGenStatus('PAI routing failed: ' + error.message, true);
+    addMessage('assistant', 'PAI routing failed: ' + error.message);
+  } finally {
+    els.submit.disabled = false;
+  }
 }
 
 // ------------------------------------------------------------------
@@ -1927,19 +2108,58 @@ async function refreshPullJobs() {
 // Event wiring
 // ------------------------------------------------------------------
 function handleSubmit() {
+  if (els.submit.disabled) return;
+  if (paiEnabled) { routePai(); return; }
   if (currentMode === 'image') { generateImage(); return; }
   if (currentMode === 'video') { generateVideo(); return; }
   if (currentMode === 'audio') { generateAudio(); return; }
   if (currentMode === 'image3d') { generateImage3D(); return; }
+  if (currentMode === 'text3d') { generateText3D(); return; }
   sendChat();
 }
 
 function init() {
   renderIcons();
   setupGenerationOptions();
+  const modeMenu = document.getElementById('modeMenu');
+  modeMenu.querySelectorAll('.mode-menu-items button').forEach((button) => {
+    button.addEventListener('click', () => { modeMenu.open = false; });
+  });
+  document.addEventListener('click', (event) => {
+    if (modeMenu.open && !modeMenu.contains(event.target)) modeMenu.open = false;
+  });
+  modeMenu.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && modeMenu.open) {
+      event.preventDefault();
+      modeMenu.open = false;
+      modeMenu.querySelector('summary').focus();
+    }
+  });
+  setMode(currentMode);
+  document.getElementById('paiToggle').addEventListener('click', (event) => {
+    paiEnabled = !paiEnabled;
+    paiPending = null;
+    document.getElementById('paiChoices').hidden = true;
+    event.currentTarget.setAttribute('aria-pressed', String(paiEnabled));
+    event.currentTarget.classList.toggle('active', paiEnabled);
+    event.currentTarget.textContent = 'PAI routing: ' + (paiEnabled ? 'on' : 'off');
+    setMode(currentMode);
+  });
+  document.getElementById('paiScene').addEventListener('click', () => {
+    if (paiPending) executePaiRoute('scene', paiPending.prompt);
+  });
+  document.getElementById('paiText3d').addEventListener('click', () => {
+    if (paiPending) executePaiRoute('text3d', paiPending.prompt);
+  });
+  document.getElementById('clearPaiImage').addEventListener('click', () => {
+    document.getElementById('image3dInput').value = '';
+    document.getElementById('image3dName').textContent = 'No file selected';
+    document.getElementById('clearPaiImage').hidden = true;
+  });
   document.getElementById('image3dInput').addEventListener('change', (event) => {
     const file = event.target.files[0];
     document.getElementById('image3dName').textContent = file ? file.name : 'No file selected';
+    document.getElementById('clearPaiImage').hidden = !file;
   });
   els.submit.addEventListener('click', handleSubmit);
   document.querySelectorAll('.welcome-suggestions button').forEach((button) => {
@@ -1956,7 +2176,7 @@ function init() {
     }
   });
 
-  document.querySelectorAll('.mode-tab').forEach((tab) => {
+  document.querySelectorAll('.mode-tab[data-mode]').forEach((tab) => {
     tab.addEventListener('click', () => setMode(tab.dataset.mode));
   });
 

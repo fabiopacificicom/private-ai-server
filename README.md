@@ -556,7 +556,68 @@ pull using the same options; Hugging Face may reuse cached files. An unknown
 total is shown as indeterminate. Cache size is an estimate and can include
 files from other revisions.
 
+### Agent handoff: 3D integration
+
+This section is the entry point for an agent integrating Private AI Server's
+3D features into another project, including kernel-evolving. Inspect that
+project's existing architecture and chat interfaces before changing them.
+The server's `/docs` provides the full, live OpenAPI contract.
+
+1. **Connect.** Use the configured server base URL, not a hardcoded address.
+   For a Kali WSL client connecting to the Windows host, obtain the host gateway
+   from the WSL default route; WSL's own `127.0.0.1` is not necessarily the
+   Windows server. API keys are optional; when enforcement is enabled, send
+   `Authorization: Bearer <key>`. Do not log or hardcode the key. Use a
+   trusted HTTPS reverse proxy for remote access. Browser clients need a
+   same-origin proxy: the server does not enable cross-origin browser access.
+2. **Choose the path.**
+   - `POST /text-to-3d`: JSON prompt → Open Fantasia image → TripoSR GLB.
+     The response also includes the intermediate image.
+   - `POST /image-to-3d`: raw PNG, JPEG or WebP bytes with matching
+     `Content-Type` → TripoSR GLB. The limit is 8 MiB and 16 megapixels.
+   - `POST /chat` or `/api/chat`: set `scene_3d: true` and `stream: false`
+     for a text model to describe a primitive scene that the server converts
+     to GLB. This is not a native function-call API and is limited to 64
+     primitives; models may return invalid output.
+3. **Render the response.** Each successful 3D response has an `assets` array.
+   A GLB entry has `type: "model"`, `format: "glb"`,
+   `mime_type: "model/gltf-binary"`, `encoding: "base64"`, `id`, and `data`.
+   Decode `data`, validate it, and display it in a chat message. For
+   `/text-to-3d`, `image` separately contains the base64 intermediate image.
+   The reusable local [`pai-3d-render`](static/pai-3d-render/) package and the
+   [client integration example](#render-a-response-in-another-chat-client)
+   perform this rendering with Three.js. Dispose the viewer when its message
+   is removed.
+4. **Handle capabilities and failures.** `/models` and `/api/tags` expose
+   `3d_capable` and `3d_score` from completed evaluations; `null` means
+   untested, not incapable. A successful format score does not guarantee
+   visual quality. Handle HTTP errors and service unavailability explicitly;
+   never silently replace a failed generation with the demo sample.
+5. **Respect runtime boundaries.** Models must be explicitly pulled; the
+   TripoSR and image-generation services must be available. Generated GLBs
+   are saved on the server, not automatically on the client. The returned
+   `id` is a filename, not a general download URL; evaluation results have a
+   separate asset endpoint. The current viewer supports self-contained GLB
+   2.0 files up to 50 MiB and does not fetch external assets.
+
+Detailed requests, setup, persistence, limits, and examples follow below.
+
 ### Text-model 3D scenes
+
+The modes bar also offers **PAI routing**, off by default. Select a locally
+available chat model and enable it to classify each request on the server and
+route it to chat, image, video, audio, primitive scene, image-to-3D, or
+text-to-3D. Ambiguous requests prompt for clarification; ambiguous text-only
+3D requests offer a choice of primitive scene or image-then-3D. The original
+prompt is retained during clarification. Attach a PNG, JPEG, or WebP image
+for image-to-3D. Media routes use their services' default models, not the
+selected chat classifier. Routing requires the relevant local services and
+models to be available and never pulls models automatically. Classification and
+pipeline failures are shown in the workspace. Turn PAI off to use manual
+modes unchanged.
+
+The live OpenAPI documentation at `/docs` describes the 3D request types,
+binary image upload, response assets, streaming restrictions, and error codes.
 
 The workspace **Generation controls** widget saves output-token and temperature
 choices in the current browser or desktop WebView. These apply to chat and 3D
@@ -637,6 +698,9 @@ and the persisted GLB in `assets` using the same structure as `/image-to-3d`.
 The endpoint requests exactly one image and disables prompt enhancement.
 Both services must be available; errors identify the failing stage. Visual
 quality depends on the generated image and TripoSR's reconstruction.
+In the web UI, choose **Text to 3D**, enter a prompt, and send it to display
+both the intermediate image and the generated model. This uses the image
+service's default model rather than the chat model selector.
 
 #### Render a response in another chat client
 

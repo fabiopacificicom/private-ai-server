@@ -102,9 +102,8 @@
       display: grid; place-items: center; transition: background 0.2s, color 0.2s;
     }
     .sidebar-toggle-btn:hover { background: var(--bg-3); color: var(--text); }
-    .sidebar-toggle-btn .collapse-icon { display: none; }
-    body.sidebar-collapsed .sidebar-toggle-btn .collapse-icon { display: inline; }
-    body.sidebar-collapsed .sidebar-toggle-btn .expand-icon { display: none; }
+    #sidebarToggleBtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    body.sidebar-collapsed #sidebarToggleBtn svg { transform: rotate(180deg); }
     body.sidebar-collapsed .sidebar-toggle { justify-content: center; border-top: none; }
     .ui-select, .ui-input {
       background: var(--bg) !important;
@@ -600,7 +599,14 @@
       --studio-line: #d3dae4; --studio-card: #fff; --studio-subtle: #576579;
       --studio-accent: #345fa8; --studio-bg: #f3f5f8;
     }
-    .sidebar { width: 280px; padding: 1.15rem; gap: .9rem; background: var(--bg-2); }
+    .sidebar { width: var(--sidebar-width, 280px); padding: 1.15rem; gap: .9rem; background: var(--bg-2); }
+    .sidebar-resize {
+      position: relative; z-index: 4; flex: 0 0 8px; width: 8px; margin-left: -4px; margin-right: -4px;
+      cursor: col-resize; touch-action: none;
+    }
+    .sidebar-resize:hover, .sidebar-resize:focus-visible { background: var(--studio-accent); opacity: .65; }
+    body.sidebar-collapsed .sidebar-resize { display: none; }
+    body.sidebar-resizing .sidebar { transition: none; }
     .sidebar .brand { padding: .1rem 0 1.1rem; margin-bottom: .15rem; border-color: var(--studio-line); }
     .brand-logo { width: 44px; height: 44px; background: linear-gradient(145deg, #718fff, #7058c7); border-radius: 14px; }
     .brand-logo svg { width: 29px; fill: none; stroke: #fff; stroke-width: 1.5; stroke-linejoin: round; }
@@ -626,37 +632,88 @@
       white-space: pre-line; font-size: 1rem; color: var(--text-muted);
       max-width: 27rem; letter-spacing: .01em;
     }
-    .input-area { border-color: var(--studio-line); padding: 1rem 1.5rem 1.15rem; }
+    .input-area { border-color: var(--studio-line); padding: .8rem 1rem 1rem; }
     .mode-tabs {
-      gap: .4rem; margin-bottom: .7rem; min-width: 0; overflow-x: auto;
-      overscroll-behavior-inline: contain; scrollbar-width: thin; padding-bottom: .3rem;
+      position: relative; margin-bottom: .65rem; min-width: 0; overflow: visible; padding: 0;
+    }
+    .mode-menu { position: relative; max-width: 100%; }
+    .mode-menu summary {
+      display: inline-flex; align-items: center; gap: .5rem; min-height: 40px;
+      padding: .45rem .75rem; border: 1px solid var(--studio-line); border-radius: .7rem;
+      background: var(--surface); color: var(--text); font-size: .8rem; font-weight: 600;
+      cursor: pointer; list-style: none;
+    }
+    .mode-menu summary::-webkit-details-marker { display: none; }
+    .mode-menu summary:hover, .mode-menu[open] summary { border-color: var(--studio-accent); }
+    .mode-menu summary:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+    .mode-menu summary .lucide { width: 16px; height: 16px; }
+    .mode-menu[open] .mode-menu-chevron { transform: rotate(180deg); }
+    .mode-menu-items {
+      position: absolute; z-index: 20; bottom: calc(100% + .5rem); left: 0;
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem;
+      width: min(330px, calc(100vw - 2rem)); max-height: min(65vh, 360px);
+      overflow-y: auto; padding: .6rem; border: 1px solid var(--studio-line);
+      border-radius: .85rem; background: var(--bg-2); box-shadow: 0 12px 32px #0006;
     }
     .mode-tab, .mode-tabs #sample3d {
-      flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
-      min-height: 36px; border-radius: 999px; padding: .4rem .8rem; white-space: nowrap;
+      display: inline-flex; align-items: center; justify-content: flex-start;
+      gap: .3rem; min-height: 40px; border-radius: .7rem; padding: .45rem .75rem;
+      color: var(--text); background: var(--surface); border: 1px solid var(--studio-line);
+      font-size: .78rem; font-weight: 600; text-align: left;
     }
-    .mode-tabs .lucide { flex-shrink: 0; }
+    #paiToggle { grid-column: 1 / -1; }
+    .mode-tabs .lucide { flex-shrink: 0; width: 16px; height: 16px; margin: 0; }
+    .mode-tabs [hidden] { display: none; }
+    .mode-tab:hover, .mode-tabs #sample3d:hover { border-color: var(--studio-accent); color: var(--text); }
+    .mode-tab.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+    #paiToggle::before {
+      content: ''; width: .5rem; height: .5rem; flex-shrink: 0;
+      border-radius: 50%; background: var(--text-muted);
+    }
+    #paiToggle[aria-pressed="true"]::before { background: #fff; box-shadow: 0 0 0 3px #ffffff38; }
+    .input-area :is(button, textarea):focus-visible {
+      outline: 2px solid var(--studio-accent); outline-offset: 2px;
+    }
+    .image3d-actions { max-width: 900px; margin: 0 auto .5rem; display: flex; align-items: center; gap: .5rem; min-width: 0; }
+    .image3d-actions[hidden] { display: none; }
     .image3d-upload {
-      max-width: 900px; margin: 0 auto .65rem; padding: .7rem;
-      border: 1px dashed var(--studio-line); border-radius: .8rem;
+      display: block; min-width: 0; max-width: 100%; padding: .4rem .65rem;
+      border: 1px solid var(--studio-line); border-radius: .65rem;
       background: var(--surface); color: var(--text); cursor: pointer;
     }
+    .image3d-upload:hover { border-color: var(--studio-accent); }
     .image3d-upload[hidden] { display: none; }
     .image3d-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .image3d-upload:focus-within { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
-    .image3d-control { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+    .image3d-control { display: flex; align-items: center; gap: .5rem; min-width: 0; }
     .image3d-icon {
-      display: grid; place-items: center; flex-shrink: 0; width: 38px; height: 38px;
-      border-radius: .6rem; color: var(--studio-accent); background: var(--bg-3);
+      display: grid; place-items: center; flex-shrink: 0; color: var(--studio-accent);
     }
-    .image3d-copy { display: grid; min-width: 0; gap: .15rem; }
+    .image3d-icon .lucide { width: 16px; height: 16px; }
+    .image3d-copy { display: flex; min-width: 0; align-items: center; gap: .5rem; }
     .image3d-copy strong { font-size: .82rem; }
-    .image3d-copy span { color: var(--text-muted); font-size: .72rem; overflow-wrap: anywhere; }
-    .image3d-format { display: block; margin-top: .45rem; color: var(--text-muted); font-size: .7rem; }
-    .input-row { min-width: 0; justify-content: flex-end; }
+    .image3d-copy span { color: var(--text-muted); font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .image3d-format { display: none; }
+    #clearPaiImage { flex-shrink: 0; }
+    #clearPaiImage[hidden], #paiChoices[hidden] { display: none; }
+    #paiChoices {
+      max-width: 900px; margin: 0 auto .6rem; display: flex; flex-wrap: wrap; gap: .5rem;
+    }
+    #paiChoices button {
+      min-height: 40px; padding: .45rem .8rem; border: 1px solid var(--studio-line);
+      border-radius: .65rem; background: var(--surface); color: var(--text);
+      font-size: .8rem; font-weight: 600; cursor: pointer;
+    }
+    #paiChoices button:hover { border-color: var(--studio-accent); }
+    .input-row { min-width: 0; align-items: stretch; justify-content: flex-end; }
     .input-row textarea { min-width: 0; }
-    .input-row button { min-height: 44px; }
-    .input-row textarea { min-height: 62px; border-radius: .85rem; }
+    .input-row button { min-height: 48px; min-width: 48px; padding: 0 .85rem; }
+    .input-row textarea {
+      min-height: 62px; border-radius: .85rem; background: var(--surface);
+      border-color: var(--studio-line); line-height: 1.45;
+    }
+    .input-row textarea::placeholder { color: var(--text-muted); opacity: 1; }
+    .input-hint { max-width: 900px; margin: .5rem auto 0; text-align: left; line-height: 1.4; }
     .activity-panel {
       position: relative; flex: 0 0 var(--activity-width, 300px); width: var(--activity-width, 300px);
       min-width: 260px; max-width: 480px; background: var(--bg-2); color: var(--text);
@@ -791,6 +848,7 @@
     }
     @media (max-width: 768px) {
       body.mobile-sidebar-open .sidebar { transform-origin: left center; animation: panel-enter-left .3s ease-out both; }
+      .sidebar-resize { display: none; }
       body.sidebar-collapsed.mobile-sidebar-open .sidebar .sidebar-group { display: block; }
       body.sidebar-collapsed.mobile-sidebar-open .sidebar .widget-grid { display: grid; }
       .activity-panel:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 40; width: min(340px, 100vw); max-width: 100vw; box-shadow: -15px 0 40px #0008; }
@@ -898,12 +956,12 @@
     </div>
 
     <div class="sidebar-toggle">
-      <span class="sidebar-toggle-label">Collapse</span>
-      <button id="sidebarToggleBtn" class="sidebar-toggle-btn" title="Toggle sidebar" aria-label="Toggle workspace sidebar">
-        <i data-lucide="chevron-left" class="collapse-icon" aria-hidden="true"></i><i data-lucide="chevron-right" class="expand-icon" aria-hidden="true"></i>
+      <button id="sidebarToggleBtn" class="sidebar-toggle-btn" type="button" title="Collapse workspace sidebar" aria-label="Collapse workspace sidebar" aria-controls="workspaceSidebar" aria-expanded="true">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
       </button>
     </div>
   </aside>
+  <div id="sidebarResize" class="sidebar-resize" role="separator" aria-label="Resize workspace sidebar" aria-orientation="vertical" aria-controls="workspaceSidebar" aria-valuemin="240" aria-valuemax="480" aria-valuenow="280" tabindex="0"></div>
 
   <!-- Setup wizard modal -->
   <dialog class="wizard-dialog" id="setupWizardModal" aria-labelledby="setupWizardTitle">
@@ -954,16 +1012,24 @@
     <div id="messages" class="messages"></div>
 
     <div class="input-area">
-      <div class="mode-tabs" role="group" aria-label="Generation modes" tabindex="0">
+      <div class="mode-tabs">
+        <details id="modeMenu" class="mode-menu">
+          <summary><i data-lucide="sliders-horizontal" aria-hidden="true"></i><span>Mode: <span id="currentModeLabel">Chat</span></span><i data-lucide="chevron-up" class="mode-menu-chevron" aria-hidden="true"></i></summary>
+          <div class="mode-menu-items" role="group" aria-label="Generation modes">
+        <button id="paiToggle" class="mode-tab" type="button" aria-pressed="false" title="Use the selected local chat model to choose a pipeline">PAI routing: off</button>
         <button class="mode-tab active" data-mode="chat"><i data-lucide="messages-square" class="mr-1" aria-hidden="true"></i>Chat</button>
         <button class="mode-tab" data-mode="image"><i data-lucide="image" class="mr-1" aria-hidden="true"></i>Image</button>
         <button class="mode-tab" data-mode="video"><i data-lucide="video" class="mr-1" aria-hidden="true"></i>Video</button>
         <button class="mode-tab" data-mode="audio"><i data-lucide="volume-2" class="mr-1" aria-hidden="true"></i>Audio</button>
         <button class="mode-tab" data-mode="scene"><i data-lucide="shapes" class="mr-1" aria-hidden="true"></i>3D scene</button>
         <button class="mode-tab" data-mode="image3d"><i data-lucide="box" class="mr-1" aria-hidden="true"></i>Image to 3D</button>
+        <button class="mode-tab" data-mode="text3d"><i data-lucide="sparkles" class="mr-1" aria-hidden="true"></i>Text to 3D</button>
         <button id="sample3d" class="ui-button ui-outline ui-button-sm" type="button" title="Show a sample 3D asset"><i data-lucide="box" class="mr-1" aria-hidden="true"></i>3D sample</button>
+          </div>
+        </details>
       </div>
-      <label id="image3dLabel" class="image3d-upload" hidden>
+      <div id="image3dActions" class="image3d-actions" hidden>
+      <label id="image3dLabel" class="image3d-upload" hidden title="PNG, JPEG or WebP, up to 8 MiB">
         <input id="image3dInput" class="image3d-file" type="file" accept="image/png,image/jpeg,image/webp">
         <span class="image3d-control">
           <span class="image3d-icon"><i data-lucide="image-plus" aria-hidden="true"></i></span>
@@ -971,8 +1037,14 @@
         </span>
         <span class="image3d-format">PNG, JPEG or WebP · up to 8 MiB</span>
       </label>
+      <button id="clearPaiImage" type="button" class="ui-button ui-outline ui-button-sm" hidden>Remove</button>
+      </div>
+      <div id="paiChoices" hidden>
+        <button type="button" id="paiScene">Primitive 3D scene</button>
+        <button type="button" id="paiText3d">Image then 3D</button>
+      </div>
       <div class="input-row">
-        <textarea id="message" placeholder="Type your message here… (Enter to send, Shift+Enter for newline)"></textarea>
+        <textarea id="message" aria-label="Message" placeholder="Type your message here… (Enter to send, Shift+Enter for newline)"></textarea>
         <button id="submit" class="ui-button ui-primary" aria-label="Send message"><i data-lucide="send" aria-hidden="true"></i></button>
       </div>
       <div id="generationStatus" class="gen-status" style="display:none;"></div>
@@ -1103,7 +1175,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
-  <script src="/static/app.js?v=43"></script>
+  <script src="/static/app.js?v=48"></script>
 </body>
 
 </html>

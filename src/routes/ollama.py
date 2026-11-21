@@ -18,14 +18,14 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import config
 import state
 from loader import load_model
 from routes.chat import _chat_non_streaming, _chat_with_scene, _stream_chat
 from routes.models import list_models
-from schemas import ChatRequest
+from schemas import ChatRequest, ChatResponse
 from utils import with_timeout, gpu_cleanup_fn
 
 router = APIRouter(prefix="/api", tags=["ollama"])
@@ -41,7 +41,7 @@ class OllamaChatRequest(BaseModel):
     messages: List[OllamaMessage]
     stream: bool = False
     options: Optional[Dict[str, Any]] = None  # temperature, num_predict, etc.
-    scene_3d: bool = False
+    scene_3d: bool = Field(default=False, description="Generate a primitive GLB scene; requires stream=false.")
 
 
 def _extract_options(options: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -79,8 +79,26 @@ def _ollama_response(model: str, content: str, stats: Optional[Dict[str, Any]] =
     summary="Ollama-compatible chat completion",
     description=(
         "Mirrors Ollama's `POST /api/chat`. Accepts `{model, messages, stream, options}` "
-        "and returns an Ollama-shaped response. Set `stream: true` for NDJSON chunks."
+        "and returns an Ollama-shaped response. Set `stream: true` for NDJSON chunks. "
+        "Set `scene_3d: true` and `stream: false` to add a persisted base64 GLB in "
+        "`assets`. Specify an output limit with `options.num_predict`, or omit it "
+        "to use the remaining model context."
     ),
+    openapi_extra={"requestBody": {"content": {"application/json": {"examples": {
+        "scene_3d": {
+            "summary": "Generate a primitive 3D scene",
+            "value": {"model": "your-local-model",
+                      "messages": [{"role": "user", "content": "A blue box on a pedestal"}],
+                      "scene_3d": True, "stream": False},
+        },
+    }}}}},
+    responses={
+        200: {"model": ChatResponse, "description": "Non-streaming response; 3D responses include assets.",
+              "content": {"application/x-ndjson": {"schema": {"type": "string"},
+                                                     "description": "Streaming chat chunks when stream=true."}}},
+        400: {"description": "Invalid scene options or streaming requested for a 3D scene."},
+        502: {"description": "The model returned an invalid 3D scene."},
+    },
 )
 async def ollama_chat(request: OllamaChatRequest):
     opts = _extract_options(request.options)

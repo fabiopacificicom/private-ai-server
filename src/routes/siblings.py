@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 import base64
 import config
 from scene3d import save_glb
+from schemas import ImageTo3DResponse, TextTo3DResponse
 
 from classify import check_services
 from siblings import (
@@ -38,18 +39,24 @@ router = APIRouter(tags=["siblings"])
 class ImageGenerationOptions(BaseModel):
     """Optional image-generation settings for a text-to-3D request."""
 
-    model: str | None = None
-    width: int | None = Field(default=None, ge=1)
-    height: int | None = Field(default=None, ge=1)
-    steps: int | None = Field(default=None, ge=1)
-    guidance: float | None = Field(default=None, ge=0)
-    seed: int | None = None
+    model: str | None = Field(default=None, description="Open Fantasia model alias or ID; omit to use its configured default.")
+    width: int | None = Field(default=None, ge=1, description="Image width in pixels; subject to the image service's limit.")
+    height: int | None = Field(default=None, ge=1, description="Image height in pixels; subject to the image service's limit.")
+    steps: int | None = Field(default=None, ge=1, description="Image inference steps; subject to the image service's limit.")
+    guidance: float | None = Field(default=None, ge=0, description="Image generation guidance scale.")
+    seed: int | None = Field(default=None, description="Image generation seed.")
 
 
 class TextTo3DRequest(BaseModel):
     """Text prompt and optional settings for the intermediate image."""
 
-    prompt: str = Field(min_length=1, max_length=2000)
+    model_config = {"json_schema_extra": {"examples": [{
+        "prompt": "A red teapot on a plain background",
+        "image_options": {"model": "stabilityai/sd-turbo", "steps": 4,
+                          "guidance": 0, "width": 512, "height": 512},
+    }]}}
+
+    prompt: str = Field(min_length=1, max_length=2000, examples=["A red teapot on a plain background"])
     image_options: ImageGenerationOptions = Field(default_factory=ImageGenerationOptions)
 
 
@@ -76,7 +83,31 @@ async def _convert_image_to_3d(image: bytes, content_type: str) -> dict:
     }]}
 
 
-@router.post("/image-to-3d", summary="Convert an image to a 3D GLB")
+@router.post(
+    "/image-to-3d",
+    summary="Convert an image to a 3D GLB",
+    description=(
+        "Send raw PNG, JPEG, or WebP bytes (not multipart or base64) with the matching "
+        "Content-Type. Images are limited to 8 MiB and 16 megapixels. The local TripoSR "
+        "sibling must be running with an explicitly pulled model. The response includes "
+        "one base64 GLB and its persisted asset ID."
+    ),
+    openapi_extra={"requestBody": {
+        "required": True,
+        "content": {media: {"schema": {"type": "string", "format": "binary"}}
+                    for media in ("image/png", "image/jpeg", "image/webp")},
+    }},
+    responses={
+        200: {"model": ImageTo3DResponse, "description": "Persisted GLB asset."},
+        400: {"description": "Empty, invalid, or unsupported image content."},
+        409: {"description": "The 3D service is busy."},
+        413: {"description": "Image exceeds the size limit."},
+        415: {"description": "Unsupported image Content-Type."},
+        500: {"description": "Could not persist the GLB."},
+        502: {"description": "The 3D service returned an error."},
+        503: {"description": "The 3D service is unavailable."},
+    },
+)
 async def image_to_3d(request: Request):
     """Proxy a bounded image to the local 3D service and persist its GLB."""
     content_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
@@ -92,7 +123,24 @@ async def image_to_3d(request: Request):
     return await _convert_image_to_3d(bytes(chunks), content_type)
 
 
-@router.post("/text-to-3d", summary="Generate an image and convert it to a 3D GLB")
+@router.post(
+    "/text-to-3d",
+    summary="Generate an image and convert it to a 3D GLB",
+    description=(
+        "Generate one image through Open Fantasia, then convert it with the local TripoSR "
+        "service. The JSON response contains the intermediate base64 image and a persisted "
+        "base64 GLB. Prompt enhancement is disabled. Both sibling services must be running; "
+        "model downloads remain explicit."
+    ),
+    responses={
+        200: {"model": TextTo3DResponse, "description": "Intermediate image and persisted GLB."},
+        400: {"description": "Blank prompt or invalid image-generation request."},
+        409: {"description": "The 3D service is busy."},
+        500: {"description": "Could not persist the GLB."},
+        502: {"description": "A sibling returned an error or invalid output."},
+        503: {"description": "A sibling service is unavailable."},
+    },
+)
 async def text_to_3d(request: TextTo3DRequest):
     """Generate one intermediate image, then return it and a persisted GLB."""
     if not request.prompt.strip():

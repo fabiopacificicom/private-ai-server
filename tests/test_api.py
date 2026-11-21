@@ -40,6 +40,44 @@ with mock.patch.object(_db_module, "init_job_database", return_value=_db_module.
 from fastapi.testclient import TestClient
 
 
+@pytest.mark.parametrize("classification,has_image,expected", [
+    ('{"route":"image","question":""}', False, "image"),
+    ('{"route":"3d_choice","question":""}', False, "3d_choice"),
+    ('{"route":"image3d","question":""}', False, "clarify"),
+    ('{"route":"chat","question":""}', True, "clarify"),
+    ('{"route":"image3d","question":""}', True, "image3d"),
+])
+def test_pai_routing_uses_local_chat_model(client, monkeypatch, classification, has_image, expected):
+    import routes.chat as chat_route
+    calls = []
+
+    async def completion(request, model_name):
+        calls.append((request, model_name))
+        return {"message": {"content": classification}}
+
+    monkeypatch.setattr(chat_route, "_chat_non_streaming", completion)
+    response = client.post("/route-intent", json={
+        "model": "local-model", "prompt": "make something", "has_image": has_image,
+        "clarification": "my answer",
+    })
+    assert response.status_code == 200
+    assert response.json()["route"] == expected
+    assert calls[0][1] == "local-model"
+    assert '"prompt": "make something"' in calls[0][0].messages[1]["content"]
+    assert '"clarification": "my answer"' in calls[0][0].messages[1]["content"]
+
+
+def test_pai_routing_invalid_model_output_is_error(client, monkeypatch):
+    import routes.chat as chat_route
+
+    async def completion(request, model_name):
+        return {"message": {"content": "not JSON"}}
+
+    monkeypatch.setattr(chat_route, "_chat_non_streaming", completion)
+    response = client.post("/route-intent", json={"model": "local", "prompt": "hello"})
+    assert response.status_code == 502
+
+
 @pytest.fixture(scope="module")
 def client():
     """Shared TestClient for all API tests."""
@@ -382,6 +420,31 @@ def test_text_to_3d_reports_failed_stage(client, monkeypatch):
     response = client.post("/text-to-3d", json={"prompt": "teapot"})
     assert response.status_code == 502
     assert response.json()["detail"] == "3D conversion failed: conversion failed"
+
+
+def test_openapi_documents_3d_input_output_and_chat_modes(client):
+    schema = client.get("/openapi.json").json()
+    paths = schema["paths"]
+    image = paths["/image-to-3d"]["post"]
+    content = image["requestBody"]["content"]
+    assert set(content) == {"image/png", "image/jpeg", "image/webp"}
+    assert all(item["schema"] == {"type": "string", "format": "binary"} for item in content.values())
+    assert image["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/ImageTo3DResponse")
+    text = paths["/text-to-3d"]["post"]
+    assert text["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/TextTo3DResponse")
+    components = schema["components"]["schemas"]
+    assert {"type", "format", "mime_type", "encoding", "id", "data"} <= set(components["GlbAsset"]["properties"])
+    assert {"image", "model", "assets"} <= set(components["TextTo3DResponse"]["properties"])
+    assert components["TextTo3DRequest"]["examples"][0]["image_options"]["steps"] == 4
+    for path in ("/chat", "/api/chat"):
+        operation = paths[path]["post"]
+        assert "scene_3d" in operation["description"]
+        assert operation["responses"]["200"]["content"]["application/json"]["schema"]["$ref"].endswith("/ChatResponse")
+        assert "502" in operation["responses"]
+        example = operation["requestBody"]["content"]["application/json"]["examples"]["scene_3d"]["value"]
+        assert example["scene_3d"] is True and example["stream"] is False
+    assert "scene_3d" in components["ChatRequest"]["properties"]
+    assert "scene_3d" in components["OllamaChatRequest"]["properties"]
 
 
 def test_evaluations_score_likes_and_asset_access(client, monkeypatch, tmp_path):
