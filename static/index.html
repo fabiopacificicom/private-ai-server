@@ -695,6 +695,10 @@
     .image3d-copy span { color: var(--text-muted); font-size: .72rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .image3d-format { display: none; }
     #clearPaiImage { flex-shrink: 0; }
+    .text3d-model { max-width: 900px; margin: 0 auto .5rem; display: flex; align-items: center; gap: .5rem; }
+    .text3d-model[hidden] { display: none; }
+    .text3d-model label { flex-shrink: 0; color: var(--text-muted); font-size: .75rem; }
+    .text3d-model input { min-width: 0; max-width: 26rem; font-size: .8rem; }
     #clearPaiImage[hidden], #paiChoices[hidden] { display: none; }
     #paiChoices {
       max-width: 900px; margin: 0 auto .6rem; display: flex; flex-wrap: wrap; gap: .5rem;
@@ -1039,6 +1043,11 @@
       </label>
       <button id="clearPaiImage" type="button" class="ui-button ui-outline ui-button-sm" hidden>Remove</button>
       </div>
+      <div id="text3dModelControl" class="text3d-model" hidden>
+        <label for="text3dImageModel">3D image model</label>
+        <input id="text3dImageModel" class="ui-input ui-input-sm" list="text3dImageModels" placeholder="Image service default" autocomplete="off" title="Image model alias or ID; leave blank for the image service default">
+        <datalist id="text3dImageModels"></datalist>
+      </div>
       <div id="paiChoices" hidden>
         <button type="button" id="paiScene">Primitive 3D scene</button>
         <button type="button" id="paiText3d">Image then 3D</button>
@@ -1175,7 +1184,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
-  <script src="/static/app.js?v=48"></script>
+  <script src="/static/app.js?v=49"></script>
 </body>
 
 </html>

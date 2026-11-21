@@ -861,6 +861,16 @@ async function refreshModels() {
       if (!groups[mod]) groups[mod] = [];
       groups[mod].push(m);
     });
+    const imageModels = document.getElementById('text3dImageModels');
+    imageModels.replaceChildren();
+    const imageModelNames = new Set();
+    groups.imagegen.forEach((model) => {
+      if (!model.model || imageModelNames.has(model.model)) return;
+      imageModelNames.add(model.model);
+      const option = document.createElement('option');
+      option.value = model.model;
+      imageModels.appendChild(option);
+    });
 
     const groupLabels = {
       chat: 'Chat',
@@ -1735,6 +1745,7 @@ async function generateImage3D() {
 async function generateText3D() {
   const prompt = els.message.value.trim();
   if (!prompt) { setGenStatus('Enter a prompt for text-to-3D generation.', true); return; }
+  const imageModel = document.getElementById('text3dImageModel').value.trim();
   const stats = startGenStats();
   let state = 'Completed';
   els.submit.disabled = true;
@@ -1745,7 +1756,7 @@ async function generateText3D() {
     const response = await fetch('/text-to-3d', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, ...(imageModel ? { image_options: { model: imageModel } } : {}) }),
     });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
@@ -1785,6 +1796,7 @@ function setMode(mode) {
   currentMode = mode;
   updateWelcome();
   const imageLabel = document.getElementById('image3dLabel');
+  document.getElementById('text3dModelControl').hidden = !paiEnabled && mode !== 'text3d';
   document.getElementById('image3dActions').hidden = !paiEnabled && mode !== 'image3d';
   document.getElementById('clearPaiImage').hidden = !document.getElementById('image3dInput').files.length;
   imageLabel.hidden = mode !== 'image3d';
@@ -1821,7 +1833,7 @@ function setMode(mode) {
   } else if (mode === 'text3d') {
     els.message.placeholder = 'Describe an object to generate as a 3D model… (Enter to generate)';
     submit.innerHTML = '<i data-lucide="sparkles" aria-hidden="true"></i>';
-    hint.textContent = 'Open Fantasia generates an image, then TripoSR converts it to 3D. Uses the image service’s default model.';
+    hint.textContent = 'Open Fantasia generates an image, then TripoSR converts it to 3D.';
   } else {
     els.message.placeholder = 'Type your message here… (Enter to send, Shift+Enter for newline)';
     submit.innerHTML = '<i data-lucide="send" aria-hidden="true"></i>';
@@ -2121,6 +2133,13 @@ function handleSubmit() {
 function init() {
   renderIcons();
   setupGenerationOptions();
+  const text3dModel = document.getElementById('text3dImageModel');
+  try { text3dModel.value = localStorage.getItem('pai-text3d-image-model') || ''; }
+  catch (error) { console.warn('Could not restore 3D image model:', error); }
+  text3dModel.addEventListener('change', () => {
+    try { localStorage.setItem('pai-text3d-image-model', text3dModel.value.trim()); }
+    catch (error) { console.warn('Could not save 3D image model:', error); }
+  });
   const modeMenu = document.getElementById('modeMenu');
   modeMenu.querySelectorAll('.mode-menu-items button').forEach((button) => {
     button.addEventListener('click', () => { modeMenu.open = false; });

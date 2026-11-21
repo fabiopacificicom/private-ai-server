@@ -699,8 +699,11 @@ The endpoint requests exactly one image and disables prompt enhancement.
 Both services must be available; errors identify the failing stage. Visual
 quality depends on the generated image and TripoSR's reconstruction.
 In the web UI, choose **Text to 3D**, enter a prompt, and send it to display
-both the intermediate image and the generated model. This uses the image
-service's default model rather than the chat model selector.
+both the intermediate image and the generated model. Set **3D image model** to
+an image-service model alias or ID, or leave it blank for the service default.
+Discovered image-generation models are suggested; the image service must have
+access to the selected model. The selection is saved in this browser and also
+applies when PAI routing chooses text-to-3D. It is separate from the chat model.
 
 #### Render a response in another chat client
 

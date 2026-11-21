@@ -40,5 +40,27 @@ vm.runInContext(routing, context);
   assert.equal(calls[3].prompt, 'Original request');
   assert.equal(calls[3].clarification, 'A chat response');
   assert.equal(calls[4].prompt, 'Original request\n\nClarification: A chat response');
+
+  const imageModel = { value: '  example/model  ' };
+  const requests = [];
+  const pipelineContext = {
+    els: { message: { value: 'A teapot' }, submit: { disabled: false } },
+    document: { getElementById: () => imageModel },
+    startGenStats: () => ({}), finishGenStats: () => {},
+    setGenStatus: () => {}, addMessage: () => {},
+    console: { error: () => {} },
+    fetch: async (_url, options) => {
+      requests.push(JSON.parse(options.body));
+      return { ok: false, status: 503, json: async () => ({ detail: 'test' }) };
+    },
+  };
+  vm.createContext(pipelineContext);
+  vm.runInContext(source.slice(source.indexOf('async function generateText3D()'), source.indexOf('function setMode(')), pipelineContext);
+  await pipelineContext.generateText3D();
+  assert.deepEqual(requests[0], { prompt: 'A teapot', image_options: { model: 'example/model' } });
+  imageModel.value = ' ';
+  pipelineContext.els.message.value = 'Another teapot';
+  await pipelineContext.generateText3D();
+  assert.deepEqual(requests[1], { prompt: 'Another teapot' });
   console.log('PAI UI routing tests passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });
