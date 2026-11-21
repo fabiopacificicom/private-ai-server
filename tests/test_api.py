@@ -224,6 +224,65 @@ def test_invalid_scene_is_reported_as_error(client, monkeypatch):
     assert "invalid 3D scene" in response.json()["detail"]
 
 
+@pytest.mark.parametrize(("endpoint", "explicit"), [("/chat", False), ("/chat", True),
+                                                    ("/api/chat", False), ("/api/chat", True)])
+def test_scene_limit_is_opt_in(client, monkeypatch, tmp_path, endpoint, explicit):
+    import json
+    import routes.chat as chat_route
+    import scene3d
+
+    seen = []
+    async def completion(request, model_name):
+        seen.append(request.max_tokens)
+        return {"message": {"content": json.dumps({"message": "box", "objects": [
+            {"shape": "box", "position": [0, 0, 0], "scale": [1, 1, 1],
+             "rotation": [0, 0, 0], "color": "#abcdef"}]})}}
+
+    monkeypatch.setattr(chat_route, "_chat_non_streaming", completion)
+    monkeypatch.setattr(scene3d, "scene_storage_dir", lambda: tmp_path)
+    payload = {"model": "test", "messages": [], "scene_3d": True}
+    if explicit:
+        if endpoint == "/api/chat":
+            payload["options"] = {"num_predict": 1200}
+        else:
+            payload["max_tokens"] = 1200
+    assert client.post(endpoint, json=payload).status_code == 200
+    assert seen == [1200 if explicit else -1]
+
+
+def test_scene_gguf_budget_uses_remaining_context(monkeypatch):
+    from types import SimpleNamespace
+    import routes.chat as chat_route
+    import state
+    from schemas import ChatRequest
+
+    model = SimpleNamespace(n_ctx=lambda: 2048, tokenize=lambda prompt: [1] * 100)
+    monkeypatch.setattr(state, "current_model", model)
+    monkeypatch.setattr(state, "current_model_name", "test")
+    monkeypatch.setattr(state, "model_meta", {"test": {"backend": "gguf_llama_cpp"}})
+    monkeypatch.setattr(chat_route.gguf, "wait_for_inference_lock", lambda: None)
+    monkeypatch.setattr(chat_route.gguf, "release_inference_lock", lambda: None)
+    request = ChatRequest(model="test", messages=[{"role": "user", "content": "box"}])
+    assert chat_route._scene_output_budget(request, "test") == 1948
+
+
+def test_scene_transformers_budget_uses_model_window(monkeypatch):
+    from types import SimpleNamespace
+    import routes.chat as chat_route
+    import state
+    from schemas import ChatRequest
+
+    tokenizer = lambda prompt, truncation: {"input_ids": [1] * 40}
+    pipeline = SimpleNamespace(tokenizer=tokenizer, model=SimpleNamespace(
+        config=SimpleNamespace(max_position_embeddings=4096)))
+    monkeypatch.setattr(state, "current_model", pipeline)
+    monkeypatch.setattr(state, "current_model_name", "test")
+    monkeypatch.setattr(state, "model_meta", {"test": {"backend": "transformers_pipeline"}})
+    monkeypatch.setattr(chat_route.config, "MAX_CONTEXT_LENGTH", 4096)
+    request = ChatRequest(model="test", messages=[{"role": "user", "content": "box"}])
+    assert chat_route._scene_output_budget(request, "test") == 4056
+
+
 def test_scene_persistence_failure_is_reported(client, monkeypatch):
     import json
     import routes.chat as chat_route
@@ -241,6 +300,88 @@ def test_scene_persistence_failure_is_reported(client, monkeypatch):
     response = client.post("/chat", json={"model": "test", "messages": [], "scene_3d": True})
     assert response.status_code == 500
     assert response.json()["detail"] == "Could not save generated 3D scene."
+
+
+def test_image_to_3d_proxies_and_persists_asset(client, monkeypatch, tmp_path):
+    import base64
+    import routes.siblings as siblings_route
+    import scene3d
+
+    glb = b"glTF" + bytes(32)
+    monkeypatch.setattr(siblings_route, "proxy_image_3d", lambda url, image, kind: glb)
+    monkeypatch.setattr(scene3d, "scene_storage_dir", lambda: tmp_path)
+    response = client.post("/image-to-3d", content=b"image", headers={"content-type": "image/png"})
+    assert response.status_code == 200
+    asset = response.json()["assets"][0]
+    assert base64.b64decode(asset["data"]) == glb
+    assert (tmp_path / asset["id"]).read_bytes() == glb
+    assert client.post("/image-to-3d", content=b"x", headers={"content-type": "text/plain"}).status_code == 415
+    assert client.post("/image-to-3d", content=b"", headers={"content-type": "image/png"}).status_code == 400
+    assert client.post("/image-to-3d", content=b"x" * (8 * 1024 * 1024 + 1),
+                       headers={"content-type": "image/png"}).status_code == 413
+
+
+def test_image_to_3d_surfaces_sibling_client_errors(client, monkeypatch):
+    import routes.siblings as siblings_route
+    from siblings import SiblingResponseError
+
+    def reject(url, image, kind):
+        raise SiblingResponseError(400, "Invalid or unsupported image.")
+
+    monkeypatch.setattr(siblings_route, "proxy_image_3d", reject)
+    response = client.post("/image-to-3d", content=b"bad", headers={"content-type": "image/png"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Invalid or unsupported image."
+
+
+def test_text_to_3d_returns_intermediate_image_and_glb(client, monkeypatch):
+    import base64
+    import routes.siblings as siblings_route
+    from fastapi import Response
+
+    calls = []
+
+    async def generate(payload):
+        calls.append(payload)
+        return Response(content=b"image-bytes", media_type="image/png")
+
+    async def convert(image, media_type):
+        assert image == b"image-bytes"
+        assert media_type == "image/png"
+        return {"model": "stabilityai/TripoSR", "assets": [{"format": "glb", "id": "test.glb"}]}
+
+    monkeypatch.setattr(siblings_route, "generate_image", generate)
+    monkeypatch.setattr(siblings_route, "_convert_image_to_3d", convert)
+    result = client.post("/text-to-3d", json={"prompt": "teapot", "image_options": {"steps": 4}})
+    assert result.status_code == 200
+    assert calls == [{"prompt": "teapot", "count": 1, "enhance": False, "steps": 4}]
+    assert base64.b64decode(result.json()["image"]["data"]) == b"image-bytes"
+    assert result.json()["assets"][0]["id"] == "test.glb"
+
+
+def test_text_to_3d_reports_failed_stage(client, monkeypatch):
+    import routes.siblings as siblings_route
+    from fastapi import HTTPException, Response
+
+    async def fail_image(payload):
+        raise HTTPException(503, "image server unavailable")
+
+    monkeypatch.setattr(siblings_route, "generate_image", fail_image)
+    response = client.post("/text-to-3d", json={"prompt": "teapot"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Image generation failed: image server unavailable"
+
+    async def generate(payload):
+        return Response(content=b"image", media_type="image/png")
+
+    async def fail_conversion(image, media_type):
+        raise HTTPException(502, "conversion failed")
+
+    monkeypatch.setattr(siblings_route, "generate_image", generate)
+    monkeypatch.setattr(siblings_route, "_convert_image_to_3d", fail_conversion)
+    response = client.post("/text-to-3d", json={"prompt": "teapot"})
+    assert response.status_code == 502
+    assert response.json()["detail"] == "3D conversion failed: conversion failed"
 
 
 def test_evaluations_score_likes_and_asset_access(client, monkeypatch, tmp_path):
@@ -278,6 +419,23 @@ def test_evaluations_score_likes_and_asset_access(client, monkeypatch, tmp_path)
     scores = {entry["model"]: entry for entry in client.get("/scene-evaluations").json()["leaderboard"]}
     assert scores["bad"]["3d_capable"] is None
     assert scores["bad"]["score"] is None
+
+
+@pytest.mark.parametrize("limit", [None, 6000])
+def test_evaluation_limit_is_optional(client, monkeypatch, limit):
+    import routes.scene_evaluations as evaluations
+    seen = []
+
+    async def completion(request):
+        seen.append((request.max_tokens, "max_tokens" in request.model_fields_set))
+        return {"assets": [{"id": "a" * 32 + ".glb"}]}
+
+    monkeypatch.setattr(evaluations, "_chat_with_scene", completion)
+    payload = {"model": "test", "prompt": "box"}
+    if limit is not None:
+        payload["max_tokens"] = limit
+    assert client.post("/scene-evaluations", json=payload).status_code == 200
+    assert seen == ([(512, False)] if limit is None else [(6000, True)])
 
 
 def test_clear_cooldown_admin_validation(admin_client):

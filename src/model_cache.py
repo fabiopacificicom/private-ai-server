@@ -47,4 +47,4 @@ def cache_model(name: str, backend: str, instance: Any, extra_meta: Dict[str, An
     evict_lru_if_needed()
     state.current_model = instance
     state.current_model_name = name
-    config.log.info("✅ Loaded and cached: %s (backend=%s)", name, backend)
+    config.log.info("Loaded and cached: %s (backend=%s)", name, backend)

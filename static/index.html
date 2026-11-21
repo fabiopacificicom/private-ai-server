@@ -547,6 +547,29 @@
     .sidebar-group-content .stat, .sidebar-group-content .services-panel { margin: 0; }
     .sidebar-group-content .stat .val { font-size: .95rem; }
     .sidebar-group-content .stat .lbl { font-size: .7rem; }
+    .pull-jobs { display: grid; gap: .55rem; margin-top: .75rem; min-width: 0; }
+    #pullStatus { overflow-wrap: anywhere; }
+    .pull-jobs-list {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem;
+      max-height: 14rem; min-width: 0; overflow-y: auto; overflow-x: hidden;
+      overscroll-behavior: contain;
+    }
+    #pullJobs .pull-job { display: grid; gap: .35rem; min-width: 0; margin: 0; }
+    .pull-job-title { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+    .pull-job-state { color: var(--text-muted); }
+    .pull-job progress { width: 100%; accent-color: var(--studio-accent); }
+    .pull-history > summary, .pull-job-detail > summary {
+      min-height: 0; padding: .25rem 0; font-size: .75rem; color: var(--text);
+    }
+    .pull-history > summary::before, .pull-job-detail > summary::before {
+      content: '›'; display: inline-block; color: var(--studio-accent);
+    }
+    .pull-history[open] > summary::before, .pull-job-detail[open] > summary::before { transform: rotate(90deg); }
+    .pull-job-detail pre {
+      max-height: 8rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+      margin: .25rem 0 0; font: inherit; color: var(--text-muted);
+    }
+    .pull-job button { justify-self: start; }
     body.sidebar-collapsed .sidebar .sidebar-group { display: none; }
     body.sidebar-collapsed .sidebar .brand { border-bottom: 0; }
     .widget-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .7rem; min-height: 2rem; }
@@ -604,8 +627,35 @@
       max-width: 27rem; letter-spacing: .01em;
     }
     .input-area { border-color: var(--studio-line); padding: 1rem 1.5rem 1.15rem; }
-    .mode-tabs { gap: .4rem; margin-bottom: .7rem; }
-    .mode-tab { border-radius: 999px; padding: .4rem .8rem; }
+    .mode-tabs {
+      gap: .4rem; margin-bottom: .7rem; min-width: 0; overflow-x: auto;
+      overscroll-behavior-inline: contain; scrollbar-width: thin; padding-bottom: .3rem;
+    }
+    .mode-tab, .mode-tabs #sample3d {
+      flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+      min-height: 36px; border-radius: 999px; padding: .4rem .8rem; white-space: nowrap;
+    }
+    .mode-tabs .lucide { flex-shrink: 0; }
+    .image3d-upload {
+      max-width: 900px; margin: 0 auto .65rem; padding: .7rem;
+      border: 1px dashed var(--studio-line); border-radius: .8rem;
+      background: var(--surface); color: var(--text); cursor: pointer;
+    }
+    .image3d-upload[hidden] { display: none; }
+    .image3d-file { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .image3d-upload:focus-within { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+    .image3d-control { display: flex; align-items: center; gap: .65rem; min-width: 0; }
+    .image3d-icon {
+      display: grid; place-items: center; flex-shrink: 0; width: 38px; height: 38px;
+      border-radius: .6rem; color: var(--studio-accent); background: var(--bg-3);
+    }
+    .image3d-copy { display: grid; min-width: 0; gap: .15rem; }
+    .image3d-copy strong { font-size: .82rem; }
+    .image3d-copy span { color: var(--text-muted); font-size: .72rem; overflow-wrap: anywhere; }
+    .image3d-format { display: block; margin-top: .45rem; color: var(--text-muted); font-size: .7rem; }
+    .input-row { min-width: 0; justify-content: flex-end; }
+    .input-row textarea { min-width: 0; }
+    .input-row button { min-height: 44px; }
     .input-row textarea { min-height: 62px; border-radius: .85rem; }
     .activity-panel {
       position: relative; flex: 0 0 var(--activity-width, 300px); width: var(--activity-width, 300px);
@@ -629,6 +679,28 @@
     .activity-grid strong { display: block; font-size: .92rem; color: var(--text); overflow-wrap: anywhere; }
     .activity-label { display: block; min-height: 2em; font-size: .72rem; color: var(--studio-subtle); }
     .activity-card .status-detail { border-top: 1px solid var(--studio-line); padding-top: .55rem; margin-top: .55rem; font-size: .73rem; }
+    .scene-list {
+      display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; min-width: 0;
+      max-height: 15rem; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+    }
+    .scene-list:focus-visible { outline-offset: -2px; }
+    .scene-rank {
+      display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+      min-width: 0; padding: .45rem .55rem; background: var(--surface); border: 1px solid var(--studio-line);
+      border-radius: .55rem;
+    }
+    .scene-rank-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .scene-rank-score { flex-shrink: 0; color: var(--studio-accent); font-weight: 700; }
+    #sceneEvaluations .scene-evaluation { display: grid; gap: .4rem; min-width: 0; }
+    .scene-evaluation strong { overflow-wrap: anywhere; }
+    .scene-evaluation-prompt { color: var(--text-muted); overflow-wrap: anywhere; }
+    .scene-evaluation-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+    .scene-evaluation-error { color: var(--text-muted); }
+    .scene-evaluation-error summary { cursor: pointer; color: var(--text); }
+    .scene-evaluation-error pre {
+      white-space: pre-wrap; overflow-wrap: anywhere; max-height: 10rem; overflow: auto;
+      margin: .4rem 0 0; font: inherit; color: var(--text-muted);
+    }
     .activity-footnote { color: var(--studio-subtle); font-size: .7rem; padding: .35rem; }
     .activity-footnote .lucide { margin-right: .4rem; }
     .monitor-panel:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 45; height: 100dvh; }
@@ -766,6 +838,20 @@
       </details>
     </div></div>
 
+    <div class="dashboard-widget" data-widget="generation-options" data-title="Generation controls">
+      <details class="sidebar-group" open>
+        <summary><i data-lucide="sliders-horizontal" class="group-icon" aria-hidden="true"></i>Generation controls<i data-lucide="chevron-down" class="group-chevron" aria-hidden="true"></i></summary>
+        <div class="sidebar-group-content">
+          <label for="generationMaxTokens">Output token limit</label>
+          <input id="generationMaxTokens" class="ui-input ui-input-sm" type="number" min="1" step="1" placeholder="Server default">
+          <label for="generationTemperature" style="display:block; margin-top:.6rem">Temperature</label>
+          <input id="generationTemperature" class="ui-input ui-input-sm" type="number" min="0" max="2" step="any" placeholder="Server default (0.7)">
+          <div class="text-sm" style="color:var(--text-muted); margin-top:.5rem">Saved in this browser. Applies to chat and 3D scene requests. Blank uses server defaults; 3D uses remaining model context.</div>
+          <div id="generationOptionsError" role="status" style="color:var(--danger); font-size:.75rem"></div>
+        </div>
+      </details>
+    </div>
+
     <div class="dashboard-widget" data-widget="actions" data-title="Quick actions"><div class="section">
       <label>Quick actions</label>
       <div class="sidebar-actions">
@@ -790,7 +876,7 @@
         <button id="pullBtn" class="ui-button ui-outline-primary ui-button-sm flex-1"><i data-lucide="download" class="mr-1" aria-hidden="true"></i>Pull selected</button>
       </div>
       <div id="pullStatus" class="text-sm" style="color:var(--text-muted); font-size:0.75rem; display:none;"></div>
-      <div id="pullJobs" aria-label="Recent pull jobs" style="display:grid; gap:.6rem; margin-top:.75rem;"></div>
+      <div id="pullJobs" class="pull-jobs" aria-label="Pull jobs"></div>
       </div>
     </details>
     </div>
@@ -868,14 +954,23 @@
     <div id="messages" class="messages"></div>
 
     <div class="input-area">
-      <div class="mode-tabs">
+      <div class="mode-tabs" role="group" aria-label="Generation modes" tabindex="0">
         <button class="mode-tab active" data-mode="chat"><i data-lucide="messages-square" class="mr-1" aria-hidden="true"></i>Chat</button>
         <button class="mode-tab" data-mode="image"><i data-lucide="image" class="mr-1" aria-hidden="true"></i>Image</button>
         <button class="mode-tab" data-mode="video"><i data-lucide="video" class="mr-1" aria-hidden="true"></i>Video</button>
         <button class="mode-tab" data-mode="audio"><i data-lucide="volume-2" class="mr-1" aria-hidden="true"></i>Audio</button>
         <button class="mode-tab" data-mode="scene"><i data-lucide="shapes" class="mr-1" aria-hidden="true"></i>3D scene</button>
+        <button class="mode-tab" data-mode="image3d"><i data-lucide="box" class="mr-1" aria-hidden="true"></i>Image to 3D</button>
         <button id="sample3d" class="ui-button ui-outline ui-button-sm" type="button" title="Show a sample 3D asset"><i data-lucide="box" class="mr-1" aria-hidden="true"></i>3D sample</button>
       </div>
+      <label id="image3dLabel" class="image3d-upload" hidden>
+        <input id="image3dInput" class="image3d-file" type="file" accept="image/png,image/jpeg,image/webp">
+        <span class="image3d-control">
+          <span class="image3d-icon"><i data-lucide="image-plus" aria-hidden="true"></i></span>
+          <span class="image3d-copy"><strong>Choose an image</strong><span id="image3dName">No file selected</span></span>
+        </span>
+        <span class="image3d-format">PNG, JPEG or WebP · up to 8 MiB</span>
+      </label>
       <div class="input-row">
         <textarea id="message" placeholder="Type your message here… (Enter to send, Shift+Enter for newline)"></textarea>
         <button id="submit" class="ui-button ui-primary" aria-label="Send message"><i data-lucide="send" aria-hidden="true"></i></button>
@@ -896,10 +991,10 @@
       <div class="dashboard-widget" data-widget="scene-evaluations" data-title="3D leaderboard">
         <section class="activity-card">
           <div class="activity-card-heading"><span class="activity-icon"><i data-lucide="box" aria-hidden="true"></i></span><div><h3>3D leaderboard</h3><span>Pass rate and user likes</span></div></div>
-          <div id="sceneLeaderboard" class="status-detail">Loading evaluations…</div>
-          <details class="sidebar-group" style="margin-top:.7rem" open>
+          <div id="sceneLeaderboard" class="status-detail scene-list" tabindex="0" aria-label="3D leaderboard">Loading evaluations…</div>
+          <details class="sidebar-group" style="margin-top:.7rem">
             <summary>Recent 3D evaluations</summary>
-            <div id="sceneEvaluations" class="sidebar-group-content">Loading…</div>
+            <div id="sceneEvaluations" class="sidebar-group-content scene-list" tabindex="0" aria-label="Recent 3D evaluation results">Loading…</div>
           </details>
         </section>
       </div>
@@ -1007,8 +1102,8 @@
   <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
-  <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js"}}</script>
-  <script src="/static/app.js?v=35"></script>
+  <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
+  <script src="/static/app.js?v=43"></script>
 </body>
 
 </html>

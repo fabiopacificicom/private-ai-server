@@ -1096,7 +1096,46 @@ function finishGenStats(stats, state, evalCount = null, evalDurationNs = 0) {
 // ------------------------------------------------------------------
 // Chat request
 // ------------------------------------------------------------------
-function buildPayload(userMessage) {
+const generationOptionsKey = 'pai-generation-options-v1';
+
+function generationOptions() {
+  const maxTokens = document.getElementById('generationMaxTokens');
+  const temperature = document.getElementById('generationTemperature');
+  if (!maxTokens.validity.valid || !temperature.validity.valid) {
+    throw new Error('Use a positive whole-number token limit and a temperature from 0 to 2.');
+  }
+  const options = {};
+  if (maxTokens.value !== '') options.num_predict = Number(maxTokens.value);
+  if (temperature.value !== '') options.temperature = Number(temperature.value);
+  return options;
+}
+
+function setupGenerationOptions() {
+  const maxTokens = document.getElementById('generationMaxTokens');
+  const temperature = document.getElementById('generationTemperature');
+  const error = document.getElementById('generationOptionsError');
+  try {
+    const saved = JSON.parse(localStorage.getItem(generationOptionsKey) || '{}');
+    if (typeof saved.maxTokens === 'string') maxTokens.value = saved.maxTokens;
+    if (typeof saved.temperature === 'string') temperature.value = saved.temperature;
+  } catch (exc) { console.warn('Could not restore generation controls:', exc); }
+  function save() {
+    try {
+      generationOptions();
+      error.textContent = '';
+      localStorage.setItem(generationOptionsKey, JSON.stringify({
+        maxTokens: maxTokens.value, temperature: temperature.value,
+      }));
+    } catch (exc) {
+      error.textContent = exc.message;
+      console.warn('Could not save generation controls:', exc);
+    }
+  }
+  maxTokens.addEventListener('input', save);
+  temperature.addEventListener('input', save);
+}
+
+function buildPayload(options) {
   const selectedModel = els.model.value;
   const scene = currentMode === 'scene';
   const stream = !scene && els.stream.checked;
@@ -1104,10 +1143,10 @@ function buildPayload(userMessage) {
     model: selectedModel,
     stream: stream,
     ...(scene ? { scene_3d: true } : {}),
+    ...(Object.keys(options).length ? { options } : {}),
     messages: [
       { role: 'system', content: 'You are a helpful assistant.' },
       ...conversation,
-      userMessage,
     ],
   };
 }
@@ -1120,6 +1159,14 @@ async function sendChat() {
     return;
   }
 
+  let options;
+  try {
+    options = generationOptions();
+    document.getElementById('generationOptionsError').textContent = '';
+  } catch (error) {
+    document.getElementById('generationOptionsError').textContent = error.message;
+    return;
+  }
   const userMessage = { role: 'user', content: text };
   conversation.push(userMessage);
   addMessage('user', text);
@@ -1132,7 +1179,7 @@ async function sendChat() {
   const stats = startGenStats(() => [evalCount, evalDurationNs]);
   const startedAt = stats.startedAt;
 
-  const payload = buildPayload(userMessage);
+  const payload = buildPayload(options);
   abortController = new AbortController();
 
   try {
@@ -1217,8 +1264,8 @@ async function sendChat() {
         const asset = (data.assets || []).find((item) =>
           item.format === 'glb' && item.encoding === 'base64');
         if (!asset || typeof asset.data !== 'string') throw new Error('Server response did not contain a GLB asset.');
-        const bytes = Uint8Array.from(atob(asset.data), (char) => char.charCodeAt(0));
-        await add3DMessage(new Blob([bytes], { type: 'model/gltf-binary' }), 'Generated 3D scene');
+        threeViewerModule = await import('/static/three-viewer.js?v=2');
+        await add3DMessage(threeViewerModule.assetToBlob(asset), 'Generated 3D scene');
       }
       conversation.push({ role: 'assistant', content: fullText });
       setGenStats(startedAt, evalCount, evalDurationNs);
@@ -1280,7 +1327,7 @@ async function add3DMessage(blob, label) {
   updateWelcome();
   scrollToBottom();
   try {
-    threeViewerModule = await import('/static/three-viewer.js');
+    threeViewerModule = await import('/static/three-viewer.js?v=2');
     await threeViewerModule.renderGlb(viewer, blob);
     if (!wrap.isConnected) return;
     status.textContent = 'Drag to rotate · scroll or pinch to zoom';
@@ -1304,7 +1351,7 @@ async function show3DSample() {
   const button = document.getElementById('sample3d');
   button.disabled = true;
   try {
-    threeViewerModule = await import('/static/three-viewer.js');
+    threeViewerModule = await import('/static/three-viewer.js?v=2');
     const blob = await threeViewerModule.createSampleGlb();
     await add3DMessage(blob, '3D sample · not model-generated');
   } catch (error) {
@@ -1320,7 +1367,8 @@ let sceneEvaluationLoading = false;
 async function refreshSceneEvaluations() {
   if (sceneEvaluationLoading || document.hidden) return;
   const results = document.getElementById('sceneEvaluations');
-  if (results.contains(document.activeElement)) return;
+  const leaderboard = document.getElementById('sceneLeaderboard');
+  if (results.contains(document.activeElement) || leaderboard.contains(document.activeElement)) return;
   sceneEvaluationLoading = true;
   try {
     const response = await fetch('/scene-evaluations');
@@ -1328,32 +1376,58 @@ async function refreshSceneEvaluations() {
     const data = await response.json();
     const snapshot = JSON.stringify(data);
     if (snapshot === sceneEvaluationSnapshot) return;
+    if (results.contains(document.activeElement) || leaderboard.contains(document.activeElement)) return;
     sceneEvaluationSnapshot = snapshot;
-    const leaderboard = document.getElementById('sceneLeaderboard');
+    const leaderboardScroll = leaderboard.scrollTop;
+    const resultsScroll = results.scrollTop;
+    const openErrors = new Set(Array.from(results.querySelectorAll('.scene-evaluation-error[open]'),
+      (detail) => detail.dataset.evaluationId));
     leaderboard.replaceChildren();
     if (!data.leaderboard.length) leaderboard.textContent = 'No evaluated models yet.';
     for (const entry of data.leaderboard) {
       const line = document.createElement('div');
-      line.style.overflowWrap = 'anywhere';
-      line.textContent = entry.model + ' · ' + (entry.score == null ? 'unscored' : entry.score + '/10') +
-        ' · ' + entry.likes + ' likes';
+      line.className = 'scene-rank';
+      const name = document.createElement('span');
+      name.className = 'scene-rank-name';
+      name.title = entry.model;
+      name.textContent = entry.model.split(/[\\/]/).pop();
+      const score = document.createElement('span');
+      score.className = 'scene-rank-score';
+      score.textContent = (entry.score == null ? '—' : entry.score + '/10') + ' · ' + entry.likes + ' ♥';
+      score.setAttribute('aria-label', (entry.score == null ? 'Unscored' : entry.score + ' out of 10') +
+        ', ' + entry.likes + ' likes');
+      line.append(name, score);
       leaderboard.appendChild(line);
     }
+    leaderboard.scrollTop = leaderboardScroll;
     results.replaceChildren();
     if (!data.evaluations.length) results.textContent = 'No results yet.';
     for (const item of data.evaluations) {
       const card = document.createElement('div');
-      card.className = 'model-meta';
-      card.style.marginTop = '.5rem';
+      card.className = 'model-meta scene-evaluation';
       const title = document.createElement('strong');
       title.textContent = item.model;
       const status = document.createElement('div');
-      status.textContent = item.status + (item.error ? ': ' + item.error : '');
-      status.style.overflowWrap = 'anywhere';
+      status.textContent = item.status;
       const prompt = document.createElement('div');
+      prompt.className = 'scene-evaluation-prompt';
       prompt.textContent = item.prompt;
       card.append(title, status, prompt);
+      if (item.error) {
+        const detail = document.createElement('details');
+        detail.className = 'scene-evaluation-error';
+        detail.dataset.evaluationId = item.id;
+        detail.open = openErrors.has(item.id);
+        const summary = document.createElement('summary');
+        summary.textContent = 'View error details';
+        const error = document.createElement('pre');
+        error.textContent = item.error;
+        detail.append(summary, error);
+        card.appendChild(detail);
+      }
       if (item.status === 'succeeded') {
+        const actions = document.createElement('div');
+        actions.className = 'scene-evaluation-actions';
         const preview = document.createElement('button');
         preview.className = 'ui-button ui-outline ui-button-sm';
         preview.type = 'button';
@@ -1390,10 +1464,12 @@ async function refreshSceneEvaluations() {
             status.textContent = 'Like failed: ' + error.message;
           } finally { like.disabled = false; }
         });
-        card.append(preview, like);
+        actions.append(preview, like);
+        card.appendChild(actions);
       }
       results.appendChild(card);
     }
+    results.scrollTop = resultsScroll;
   } catch (error) {
     results.textContent = 'Unable to load 3D evaluations: ' + error.message;
     sceneEvaluationSnapshot = '';
@@ -1558,9 +1634,45 @@ async function generateAudio() {
   }
 }
 
+async function generateImage3D() {
+  const file = document.getElementById('image3dInput').files[0];
+  if (!file) { setGenStatus('Choose an image to convert.', true); return; }
+  if (file.size > 8 * 1024 * 1024) { setGenStatus('Image exceeds the 8 MiB limit.', true); return; }
+  const stats = startGenStats();
+  let state = 'Completed';
+  els.submit.disabled = true;
+  setGenStatus('Generating a 3D model from ' + file.name + '…');
+  try {
+    const response = await fetch('/image-to-3d', {
+      method: 'POST', headers: { 'Content-Type': file.type }, body: file,
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.detail || 'HTTP ' + response.status);
+    }
+    const data = await response.json();
+    const asset = (data.assets || []).find((item) => item.format === 'glb' && item.encoding === 'base64');
+    if (!asset || typeof asset.data !== 'string') throw new Error('Server response did not contain a GLB asset.');
+    threeViewerModule = await import('/static/three-viewer.js?v=2');
+    await add3DMessage(threeViewerModule.assetToBlob(asset), 'TripoSR · ' + file.name);
+    setGenStatus('3D model generated and saved.');
+  } catch (error) {
+    state = 'Failed';
+    console.error('Image-to-3D failed:', error);
+    setGenStatus('Image-to-3D failed: ' + error.message, true);
+  } finally {
+    finishGenStats(stats, state);
+    els.submit.disabled = false;
+  }
+}
+
 function setMode(mode) {
   currentMode = mode;
   updateWelcome();
+  const imageLabel = document.getElementById('image3dLabel');
+  imageLabel.hidden = mode !== 'image3d';
+  imageLabel.style.display = mode === 'image3d' ? 'block' : 'none';
+  els.message.style.display = mode === 'image3d' ? 'none' : '';
   document.querySelectorAll('.mode-tab').forEach((tab) => {
     tab.classList.toggle('active', tab.dataset.mode === mode);
   });
@@ -1582,6 +1694,9 @@ function setMode(mode) {
     els.message.placeholder = 'Describe a 3D scene… (Enter to generate)';
     submit.innerHTML = '<i data-lucide="shapes" aria-hidden="true"></i>';
     hint.textContent = 'The selected text model describes a primitive scene; the server returns a GLB. Streaming is disabled for this request.';
+  } else if (mode === 'image3d') {
+    submit.innerHTML = '<i data-lucide="box" aria-hidden="true"></i>';
+    hint.textContent = 'Converts an image via the local TripoSR service. Transparent or plain-background objects work best.';
   } else {
     els.message.placeholder = 'Type your message here… (Enter to send, Shift+Enter for newline)';
     submit.innerHTML = '<i data-lucide="send" aria-hidden="true"></i>';
@@ -1634,6 +1749,7 @@ function setPullStatus(msg, isError) {
 
 let refreshingPullJobs = false;
 let retryingPull = false;
+let pullJobsSnapshot = '';
 const pullJobStates = new Map();
 
 async function startPull(model, quantize = 'auto', init = false) {
@@ -1670,13 +1786,14 @@ async function pullModel() {
 async function refreshPullJobs() {
   if (refreshingPullJobs) return;
   const container = document.getElementById('pullJobs');
-  if (container.contains(document.activeElement)) return;
   refreshingPullJobs = true;
   try {
     const response = await fetch('/jobs');
     if (!response.ok) throw new Error('HTTP ' + response.status);
-    const jobs = (await response.json()).jobs.slice(0, 10);
-    const details = await Promise.all(jobs.map(async (job) => {
+    const jobs = (await response.json()).jobs;
+    const selected = jobs.filter((job) => job.status === 'running' || job.status === 'queued')
+      .concat(jobs.filter((job) => job.status !== 'running' && job.status !== 'queued').slice(0, 10));
+    const details = await Promise.all(selected.map(async (job) => {
       const result = await fetch('/jobs/' + encodeURIComponent(job.id));
       if (!result.ok) throw new Error('Job ' + job.id.slice(0, 8) + ': HTTP ' + result.status);
       return result.json();
@@ -1684,21 +1801,49 @@ async function refreshPullJobs() {
     if (details.some((job) => job.status === 'succeeded' &&
         ['running', 'queued'].includes(pullJobStates.get(job.id)))) refreshModels();
     details.forEach((job) => pullJobStates.set(job.id, job.status));
+    const snapshot = JSON.stringify(details);
+    if (snapshot === pullJobsSnapshot) return;
+    pullJobsSnapshot = snapshot;
+    const historyOpen = Boolean(container.querySelector('.pull-history[open]'));
+    const openDetails = new Set(Array.from(container.querySelectorAll('.pull-job-detail[open]'),
+      (detail) => detail.dataset.jobId));
+    const scrollPositions = new Map(Array.from(container.querySelectorAll('.pull-jobs-list'),
+      (list) => [list.dataset.kind, list.scrollTop]));
+    const focused = container.contains(document.activeElement) ? document.activeElement.dataset.focusKey : null;
     container.replaceChildren();
+    const activeList = document.createElement('div');
+    activeList.className = 'pull-jobs-list';
+    activeList.dataset.kind = 'active';
+    activeList.dataset.focusKey = 'active-list';
+    activeList.setAttribute('aria-label', 'Active pulls');
+    const history = document.createElement('details');
+    history.className = 'pull-history';
+    history.open = historyOpen;
+    const summary = document.createElement('summary');
+    const historyList = document.createElement('div');
+    historyList.className = 'pull-jobs-list';
+    historyList.dataset.kind = 'history';
+    historyList.dataset.focusKey = 'history-list';
+    historyList.setAttribute('aria-label', 'Recent pull history');
+    historyList.tabIndex = 0;
+    let activeCount = 0;
+    let historyCount = 0;
     for (const job of details) {
       const card = document.createElement('div');
-      card.className = 'model-meta';
+      card.className = 'model-meta pull-job';
       const title = document.createElement('strong');
+      title.className = 'pull-job-title';
       title.textContent = job.model;
       card.appendChild(title);
       const state = document.createElement('div');
+      state.className = 'pull-job-state';
       state.textContent = job.status + ' · ' + job.id.slice(0, 8);
       card.appendChild(state);
-      if (job.status === 'running' || job.status === 'queued') {
+      const active = job.status === 'running' || job.status === 'queued';
+      if (active) {
         const progress = document.createElement('progress');
         progress.max = 1;
         progress.setAttribute('aria-label', 'Download progress for ' + job.model);
-        progress.style.width = '100%';
         if (typeof job.progress === 'number' && job.total_bytes > 0) {
           progress.value = Math.max(0, Math.min(1, job.progress));
         }
@@ -1709,35 +1854,70 @@ async function refreshPullJobs() {
         card.appendChild(bytes);
       }
       if (job.status === 'failed') {
-        const error = document.createElement('div');
+        const detail = document.createElement('details');
+        detail.className = 'pull-job-detail';
+        detail.dataset.jobId = job.id;
+        detail.open = openDetails.has(job.id);
+        const detailSummary = document.createElement('summary');
+        detailSummary.textContent = 'Error details';
+        detailSummary.dataset.focusKey = job.id + ':detail';
+        const error = document.createElement('pre');
         error.textContent = job.error || 'Pull failed; no error details available.';
-        error.style.color = 'var(--danger)';
-        card.appendChild(error);
+        detail.append(detailSummary, error);
+        card.appendChild(detail);
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'ui-button ui-outline ui-button-sm';
         retry.textContent = 'Retry / resume';
+        retry.dataset.focusKey = job.id + ':retry';
         retry.disabled = retryingPull || details.some((other) =>
           other.model === job.model && (other.status === 'running' || other.status === 'queued'));
         retry.addEventListener('click', async () => {
           retryingPull = true;
           retry.disabled = true;
           try { await startPull(job.model, job.quantize || 'auto', Boolean(job.init)); }
-          finally { retryingPull = false; await refreshPullJobs(); }
+          finally { retryingPull = false; pullJobsSnapshot = ''; await refreshPullJobs(); }
         });
         card.appendChild(retry);
       }
       if (job.status === 'succeeded' && job.local_path) {
-        const path = document.createElement('div');
+        const detail = document.createElement('details');
+        detail.className = 'pull-job-detail';
+        detail.dataset.jobId = job.id;
+        detail.open = openDetails.has(job.id);
+        const detailSummary = document.createElement('summary');
+        detailSummary.textContent = 'Snapshot path';
+        detailSummary.dataset.focusKey = job.id + ':detail';
+        const path = document.createElement('pre');
         path.textContent = job.local_path;
-        path.style.overflowWrap = 'anywhere';
-        card.appendChild(path);
+        detail.append(detailSummary, path);
+        card.appendChild(detail);
       }
-      container.appendChild(card);
+      if (active) { activeCount++; activeList.appendChild(card); }
+      else { historyCount++; historyList.appendChild(card); }
+    }
+    if (activeCount) {
+      activeList.tabIndex = 0;
+      container.appendChild(activeList);
+    }
+    if (historyCount) {
+      summary.textContent = 'Recent pulls (' + historyCount + ')';
+      summary.dataset.focusKey = 'history';
+      history.append(summary, historyList);
+      container.appendChild(history);
     }
     if (!details.length) container.textContent = 'No recent pulls.';
+    for (const list of container.querySelectorAll('.pull-jobs-list')) {
+      list.scrollTop = scrollPositions.get(list.dataset.kind) || 0;
+    }
+    if (focused) {
+      const replacement = Array.from(container.querySelectorAll('[data-focus-key]'))
+        .find((element) => element.dataset.focusKey === focused);
+      if (replacement) replacement.focus({ preventScroll: true });
+    }
   } catch (error) {
     container.textContent = 'Unable to load pull jobs: ' + error.message;
+    pullJobsSnapshot = '';
   } finally {
     refreshingPullJobs = false;
   }
@@ -1750,11 +1930,17 @@ function handleSubmit() {
   if (currentMode === 'image') { generateImage(); return; }
   if (currentMode === 'video') { generateVideo(); return; }
   if (currentMode === 'audio') { generateAudio(); return; }
+  if (currentMode === 'image3d') { generateImage3D(); return; }
   sendChat();
 }
 
 function init() {
   renderIcons();
+  setupGenerationOptions();
+  document.getElementById('image3dInput').addEventListener('change', (event) => {
+    const file = event.target.files[0];
+    document.getElementById('image3dName').textContent = file ? file.name : 'No file selected';
+  });
   els.submit.addEventListener('click', handleSubmit);
   document.querySelectorAll('.welcome-suggestions button').forEach((button) => {
     button.addEventListener('click', () => {

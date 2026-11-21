@@ -30,6 +30,17 @@ class TestBuildLlamaCppPrompt:
         assert "<|user|>\nx" in prompt
 
 
+def test_gguf_quant_selection_excludes_auxiliary_files(tmp_path):
+    from loader import _prefer_best_quant_file
+
+    model = tmp_path / "model-Q4_K_M.gguf"
+    model.write_bytes(b"model")
+    (tmp_path / "mmproj-BF16.gguf").write_bytes(b"projector")
+    (tmp_path / "mtp-model-f16.gguf").write_bytes(b"draft")
+    assert _prefer_best_quant_file(str(model)) == str(model)
+    assert _prefer_best_quant_file(str(tmp_path)) == str(model)
+
+
 class TestBuildMaxMemory:
     """Test the layer-split helper used by _load_transformers."""
 

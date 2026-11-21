@@ -205,11 +205,11 @@ def _prefer_best_quant_file(local_path: str) -> str:
         from moe_server import pick_best_gguf
         if os.path.isdir(local_path):
             cands = [os.path.join(local_path, f) for f in os.listdir(local_path)
-                     if f.lower().endswith(".gguf")]
+                     if _is_inference_gguf(f)]
         else:
             d = os.path.dirname(local_path)
             cands = [os.path.join(d, f) for f in os.listdir(d)
-                     if f.lower().endswith(".gguf")]
+                     if _is_inference_gguf(f)]
         if cands:
             return pick_best_gguf(cands)
     except Exception:
@@ -217,9 +217,20 @@ def _prefer_best_quant_file(local_path: str) -> str:
     return local_path
 
 
+def _is_inference_gguf(filename: str) -> bool:
+    """Exclude auxiliary vision projectors and draft heads from model selection."""
+    name = os.path.basename(filename).lower()
+    return name.endswith(".gguf") and not name.startswith(("mmproj", "mtp-"))
+
+
+def _is_hf_lock_path(path: str) -> bool:
+    """Identify Hugging Face lock directories, which never contain model weights."""
+    return ".locks" in os.path.normpath(path).replace("\\", "/").lower().split("/")
+
+
 def _resolve_local_path(model_name: str) -> Optional[str]:
     local_path = state.model_meta.get(model_name, {}).get("local_path")
-    if local_path:
+    if local_path and not _is_hf_lock_path(local_path):
         return _prefer_best_quant_file(local_path)
 
     # Try HF hub resolution first (works when HF_HOME matches the cache location)
@@ -235,6 +246,7 @@ def _resolve_local_path(model_name: str) -> Optional[str]:
     hf_home = os.getenv("HF_HOME", os.path.join(os.path.expanduser("~"), ".cache", "huggingface"))
     cache_dir_name = f"models--{model_name.replace('/', '--')}"
     for root, dirs, _ in os.walk(hf_home):
+        dirs[:] = [directory for directory in dirs if directory.lower() != ".locks"]
         for entry in dirs:
             if entry == cache_dir_name:
                 cache_root = os.path.join(root, entry)
@@ -324,7 +336,7 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
                 pipe = config.pipeline("text-generation", model=model, tokenizer=tok,
                                        device=0, token=os.environ.get("HUGGINGFACE_TOKEN"))
                 quantized = True
-                config.log.info("✅ AWQ load succeeded for %s", model_name)
+                config.log.info("AWQ load succeeded for %s", model_name)
             except Exception:
                 config.log.exception("AWQ load failed for %s; falling back to auto", model_name)
         else:
@@ -555,7 +567,7 @@ def load_model(model_name: str) -> None:
         gguf_candidates = [
             os.path.join(local_path, f)
             for f in os.listdir(local_path)
-            if f.lower().endswith(".gguf")
+            if _is_inference_gguf(f)
         ]
         if gguf_candidates:
             local_path = pick_best_gguf(gguf_candidates)

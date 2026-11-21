@@ -468,6 +468,10 @@ async def _chat_non_streaming(request: ChatRequest, model_name: str) -> dict:
     if state.current_model is None:
         raise HTTPException(status_code=500, detail="No model loaded.")
 
+    if request.scene_3d and request.max_tokens == -1:
+        budget = await asyncio.to_thread(_scene_output_budget, request, model_name)
+        request = request.model_copy(update={"max_tokens": budget})
+
     # Context compression: keep the conversation within the model's real context
     # window (default budget was 120k while n_ctx=32768 — compression never
     # engaged, so oversized histories crashed llama.cpp). Budget = n_ctx - gen.
@@ -490,6 +494,46 @@ async def _chat_non_streaming(request: ChatRequest, model_name: str) -> dict:
     return await asyncio.to_thread(generate_response, request, model_name, prompt, backend)
 
 
+def _scene_output_budget(request: ChatRequest, model_name: str) -> int:
+    """Reserve the remaining model context for a scene when no limit was requested."""
+    backend = state.model_meta.get(state.current_model_name, {}).get("backend")
+    model = state.current_model
+    if backend == "gguf_llama_cpp":
+        tokenize = getattr(model, "tokenize", None)
+        context = getattr(model, "n_ctx", None)
+        if callable(tokenize) and callable(context):
+            prompt = build_llama_cpp_prompt(request.messages, template=detect_chat_template(model_name))
+            gguf.wait_for_inference_lock()
+            try:
+                remaining = int(context()) - len(tokenize(prompt.encode("utf-8")))
+            finally:
+                gguf.release_inference_lock()
+        else:
+            # llama-server uses n_predict=-1 to generate until the context is exhausted.
+            return -1
+    elif backend and backend.startswith("transformers"):
+        tokenizer = getattr(model, "tokenizer", None)
+        model_object = getattr(model, "model", None)
+        model_config = getattr(model_object, "config", None)
+        native_context = getattr(model_config, "max_position_embeddings", None)
+        if tokenizer is None or not isinstance(native_context, int) or native_context <= 0:
+            raise HTTPException(status_code=400, detail="Cannot determine this model's context window; specify max_tokens.")
+        prompt = _build_prompt(request.messages)
+        token_count = len(tokenizer(prompt, truncation=True).get("input_ids", []))
+        remaining = effective_max_context(native_context) - token_count
+    elif backend == "vllm":
+        engine = getattr(model, "llm_engine", None)
+        context = getattr(getattr(engine, "model_config", None), "max_model_len", None)
+        if not isinstance(context, int) or context <= 0:
+            raise HTTPException(status_code=400, detail="Cannot determine this model's context window; specify max_tokens.")
+        remaining = context - len(model.get_tokenizer().encode(_build_prompt(request.messages)))
+    else:
+        raise HTTPException(status_code=400, detail="Cannot determine this backend's context window; specify max_tokens.")
+    if remaining <= 0:
+        raise HTTPException(status_code=400, detail="The scene prompt exceeds the model's context window.")
+    return remaining
+
+
 async def _chat_with_scene(request: ChatRequest) -> dict:
     """Ask the selected text model for a scene and attach the validated GLB."""
     messages = [{"role": "system", "content": SCENE_PROMPT}] + list(request.messages)
@@ -498,7 +542,10 @@ async def _chat_with_scene(request: ChatRequest) -> dict:
             if messages[index].get("role") == "user":
                 messages[index] = {**messages[index], "content": messages[index]["content"] + " /no_think"}
                 break
-    scene_request = request.model_copy(update={"messages": messages, "scene_3d": False})
+    limit = request.max_tokens if "max_tokens" in request.model_fields_set else -1
+    if "max_tokens" in request.model_fields_set and limit <= 0:
+        raise HTTPException(status_code=400, detail="max_tokens must be positive for 3D scenes.")
+    scene_request = request.model_copy(update={"messages": messages, "scene_3d": True, "max_tokens": limit})
     result = await _chat_non_streaming(scene_request, request.model)
     try:
         scene = parse_scene(result["message"]["content"])

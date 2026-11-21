@@ -10,7 +10,8 @@ import config
 import state
 from classify import classify_modality, check_services
 import model_cache as mcache
-from loader import load_model, resolve_model_cache_path, calculate_downloaded_bytes, save_manifest
+from loader import (load_model, resolve_model_cache_path, calculate_downloaded_bytes,
+                    save_manifest, _is_hf_lock_path, _is_inference_gguf)
 from database import get_job_db
 from routes.scene_evaluations import scene_scores
 
@@ -147,7 +148,10 @@ def _discover_ollama_models() -> List[Dict[str, Any]]:
 )
 async def list_models():
     models = []
-    for name, meta in state.model_meta.items():
+    for name, meta in list(state.model_meta.items()):
+        if meta.get("local_path") and _is_hf_lock_path(meta["local_path"]):
+            del state.model_meta[name]
+            continue
         models.append({
             "model": name,
             "description": meta.get("description"),
@@ -167,6 +171,7 @@ async def list_models():
         all_scan_dirs = get_model_scan_dirs(hf_home) + config.MODELS_EXTRA_SCAN_DIRS
         for scan_dir in all_scan_dirs:
             for root, dirs, files in os.walk(scan_dir):
+                dirs[:] = [directory for directory in dirs if directory.lower() != ".locks"]
                 for entry in dirs:
                     if not entry.startswith("models--"):
                         continue
@@ -192,7 +197,7 @@ async def list_models():
                     seen_repos.add(repo_id)
 
                 for fname in files:
-                    if not fname.lower().endswith(".gguf"):
+                    if not _is_inference_gguf(fname):
                         continue
                     gguf_path = os.path.abspath(os.path.join(root, fname))
                     if gguf_path in seen_guuf:

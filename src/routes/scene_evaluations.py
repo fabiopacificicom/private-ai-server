@@ -31,7 +31,7 @@ class EvaluationRequest(BaseModel):
 
     model: str = Field(min_length=1, max_length=1024)
     prompt: str = Field(min_length=1, max_length=2000)
-    max_tokens: int = Field(default=700, ge=1, le=4096)
+    max_tokens: int | None = Field(default=None, ge=1)
 
 
 class LikeUpdate(BaseModel):
@@ -96,9 +96,10 @@ async def evaluate(request: EvaluationRequest):
         started = time.monotonic()
         status, error, asset_id, scored = "failed", None, None, 0
         try:
+            chat_options = {"max_tokens": request.max_tokens} if request.max_tokens is not None else {}
             result = await _chat_with_scene(ChatRequest(
                 model=request.model, messages=[{"role": "user", "content": request.prompt}],
-                max_tokens=request.max_tokens, temperature=0, scene_3d=True,
+                temperature=0, scene_3d=True, **chat_options,
             ))
             status, asset_id, scored = "succeeded", result["assets"][0]["id"], 1
         except HTTPException as exc:

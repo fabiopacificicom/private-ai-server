@@ -93,6 +93,8 @@ interrupt active inference or pulls. Override with `-BindAddress 127.0.0.1`
 and/or `-Port 8005`. Explicit environment variables such as `HF_HOME` remain
 inherited. Binding all interfaces exposes the API to reachable network clients;
 enable API-key enforcement and use a trusted HTTPS proxy where appropriate.
+When the local TripoSR runtime and model are available, the same command starts
+its loopback service or reuses the already-running instance.
 For servers started by other launchers, stop them separately before using this
 script.
 
@@ -230,6 +232,7 @@ curl -X POST http://localhost:8005/chat \
 | `GGUF_N_CTX` | `4096` | Context window for llama-cpp GGUF backend |
 | `IMAGE_SERVER_URL` | `http://127.0.0.1:8765` | Open Fantasia (image generation) sibling URL |
 | `VOICE_SERVER_URL` | `http://127.0.0.1:8766` | Olly Voice (STT/TTS) sibling URL |
+| `THREED_SERVER_URL` | `http://127.0.0.1:8768` | Image-to-3D sibling URL |
 
 **Example:**
 
@@ -555,6 +558,11 @@ files from other revisions.
 
 ### Text-model 3D scenes
 
+The workspace **Generation controls** widget saves output-token and temperature
+choices in the current browser or desktop WebView. These apply to chat and 3D
+scene requests, not image, audio, video, or the separate evaluation runner.
+Leave a field blank to use the server's default.
+
 The chat's **3D sample** button displays a locally generated demonstration GLB;
 it is not model output. Drag to rotate and scroll or pinch to zoom. The viewer
 accepts self-contained GLB 2.0 blobs up to 50 MiB, and the download link saves
@@ -563,7 +571,7 @@ Select **3D scene** in chat to ask a text model to describe a scene made of
 boxes, low-poly spheres and cylinders. The server validates the description
 and encodes it as a GLB; it never executes model-generated code. Models vary in
 their ability to follow the schema, and an invalid response returns HTTP 502.
-Image-to-3D inference is not yet implemented.
+Image-to-3D inference uses a separate local TripoSR service.
 
 API clients can use `POST /chat` or `POST /api/chat` with `scene_3d: true`
 and `stream: false`. Example:
@@ -577,12 +585,105 @@ The normal response includes `message.content` plus `assets`, for example
 Decode `assets[0].data` from base64 and load the resulting GLB with a compatible
 viewer, such as Three.js `GLTFLoader`. The scene is limited to 64 primitives;
 streaming 3D requests return HTTP 400. Existing requests are unchanged.
+When no output limit is supplied for a 3D scene, the server uses the remaining
+model context rather than a fixed token cap. An explicit `max_tokens` (or
+Ollama `options.num_predict`) remains authoritative. If the context window
+cannot be determined, specify a limit; generation is also subject to the
+request timeout and the scene validation limits.
 Successful generated scenes are also saved on the server in
 `%LOCALAPPDATA%\PrivateAI\3D` on Windows or
 `${XDG_DATA_HOME:-~/.local/share}/private-ai/3d` on Linux. This is the server
 user's directory, including when launched by the desktop app. The `id` is the
 saved filename; no API for retrieving or deleting saved assets is provided.
 Files are retained until the user removes them.
+
+#### Image to 3D
+
+Start both the API and the installed TripoSR runtime with the same command:
+
+```powershell
+.\start-server.ps1
+```
+
+The launcher finds the explicitly pulled TripoSR snapshot in the model manifest
+or Hugging Face cache; its DINO configuration must already be cached. It expects
+the approved TripoSR source and its isolated runtime under
+`%LOCALAPPDATA%\PrivateAI\TripoSR`. It listens only on `127.0.0.1:8768`;
+`THREED_SERVER_URL` points the main server to it. Its logs rotate at 10 MiB,
+with three backups. Install the upstream TripoSR requirements in that runtime
+before use; its pinned Transformers version should not replace the main server's
+environment. The service uses offline mode, never downloads models, and may
+use CPU mesh extraction if `torchmcubes` was built without CUDA.
+The locally prepared runtime reuses the project virtual environment for PyTorch;
+if the project is moved, update its `private-ai-runtime.pth` or install those
+dependencies directly into the isolated TripoSR environment.
+
+Choose **Image to 3D** in chat or send raw PNG, JPEG or WebP bytes to
+`POST /image-to-3d` with the matching `Content-Type` (maximum 8 MiB and
+16 megapixels). Transparent or plain-background objects work best. The JSON
+response contains the same base64 GLB `assets` structure as text-generated
+scenes and persists the GLB in the server user's 3D folder. The service processes
+one image at a time; it does not coordinate GPU usage with other inference
+processes, so leave sufficient GPU memory available.
+
+`POST /text-to-3d` chains Open Fantasia and TripoSR. For example:
+
+```json
+{"prompt":"A red teapot on a plain background","image_options":{"model":"stabilityai/sd-turbo","steps":4,"guidance":0,"width":512,"height":512}}
+```
+
+The response contains the intermediate `image` as base64 with its MIME type,
+and the persisted GLB in `assets` using the same structure as `/image-to-3d`.
+The endpoint requests exactly one image and disables prompt enhancement.
+Both services must be available; errors identify the failing stage. Visual
+quality depends on the generated image and TripoSR's reconstruction.
+
+#### Render a response in another chat client
+
+The private, local npm package [`pai-3d-render`](static/pai-3d-render/) contains
+the same viewer used by this UI. It is not published to a registry. In a client
+project with a JavaScript bundler, install it from this checkout:
+
+```powershell
+npm install "file:D:\ai-server-py\static\pai-3d-render" three@0.164.1
+```
+
+Replace the path with the actual checkout location, or run
+`npm pack .\static\pai-3d-render` and install the resulting tarball. Three.js
+0.164.x is a peer dependency.
+
+```js
+import { renderAsset } from 'pai-3d-render';
+
+// Use a same-origin API URL or a trusted reverse proxy; the server does not
+// enable cross-origin browser access. Add Authorization if keys are enforced.
+const response = await fetch('/text-to-3d', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+    prompt: 'A red teapot on a plain background',
+    image_options: { model: 'stabilityai/sd-turbo', steps: 4, guidance: 0 },
+  }),
+});
+if (!response.ok) throw new Error(await response.text());
+const result = await response.json();
+const asset = result.assets.find(item => item.type === 'model' && item.format === 'glb');
+if (!asset) throw new Error('No 3D asset returned');
+
+const container = document.createElement('div');
+container.style.cssText = 'width: 100%; height: 320px';
+document.querySelector('#chat-messages').appendChild(container);
+const dispose = await renderAsset(container, asset);
+// Call dispose() before removing the message from the chat.
+```
+
+The same renderer accepts an asset from `/chat` or `/api/chat` with
+`scene_3d: true`, or `/image-to-3d`. `assetToBlob(asset)` provides the decoded
+GLB for download; `renderGlb(container, blob)` accepts an existing Blob.
+`disposeViewers()` releases all viewers from the module instance. The container
+must remain attached and have a nonzero size while loading. The renderer rejects
+GLBs over 50 MiB and external resources; rendering requires WebGL. In
+`/text-to-3d`, `image.data` separately contains the base64 intermediate image.
 
 #### Evaluate local text models
 

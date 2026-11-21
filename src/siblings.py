@@ -25,6 +25,15 @@ class SiblingUnavailable(Exception):
     """Raised when a sibling server cannot be reached."""
 
 
+class SiblingResponseError(SiblingUnavailable):
+    """A reachable sibling returned a non-success status."""
+
+    def __init__(self, status: int, detail: str):
+        self.status = status
+        self.detail = detail
+        super().__init__(f"Sibling returned {status}: {detail}")
+
+
 # Install commands shown to the user when a sibling is not running.
 SIBLING_INSTALL: Dict[str, str] = {
     "imagegen": "git clone https://github.com/fabiopacifici-bot/open-fantasia-imagegen",
@@ -67,9 +76,7 @@ def _http_post(url: str, body: bytes, content_type: str,
             data = resp.read()
             headers = {k.lower(): v for k, v in resp.getheaders()}
             if resp.status < 200 or resp.status >= 300:
-                raise SiblingUnavailable(
-                    f"Sibling returned {resp.status}: {_maybe_detail(data)}"
-                )
+                raise SiblingResponseError(resp.status, _maybe_detail(data))
             return data, headers
         finally:
             conn.close()
@@ -102,6 +109,16 @@ def proxy_binary(url: str, payload: Dict[str, Any],
     body = json.dumps(payload).encode("utf-8")
     return _http_post(url, body, "application/json",
                       connect_timeout=connect_timeout, read_timeout=read_timeout)
+
+
+def proxy_image_3d(url: str, image: bytes, content_type: str) -> bytes:
+    """Send image bytes to the configured 3D service."""
+    data, headers = _http_post(url, image, content_type, read_timeout=330.0)
+    if headers.get("content-type", "").split(";", 1)[0].strip().lower() != "model/gltf-binary":
+        raise SiblingUnavailable("3D service returned an unexpected content type.")
+    if len(data) < 20 or len(data) > 50 * 1024 * 1024 or data[:4] != b"glTF":
+        raise SiblingUnavailable("3D service returned an invalid GLB.")
+    return data
 
 
 def proxy_multipart(url: str, fields: Dict[str, Any],

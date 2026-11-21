@@ -184,7 +184,9 @@ The server must:
   development and the compiled stylesheet is shipped with the server, so runtime
   deployments do not require Node.js.
 - **Local 3D asset viewer.** Three.js renders self-contained GLB files in the
-  browser; 3D model inference remains a separate service and is not yet integrated.
+  browser; image-to-3D model inference runs in a separate loopback service.
+- **Text-to-3D orchestration.** The server may chain its image sibling and the
+  local image-to-3D service, returning the intermediate image and persisted GLB.
 - **Text-model scene tool.** An opt-in chat request asks the text model for
   bounded primitive scene data, validates it without executing code, and returns
   a self-contained GLB asset persisted in the server user's local data directory.

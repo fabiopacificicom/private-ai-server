@@ -87,14 +87,17 @@ async def ollama_chat(request: OllamaChatRequest):
     timeout_s = 600
 
     # Build an internal ChatRequest from the Ollama payload
+    chat_options = {}
+    if "max_tokens" in opts:
+        chat_options["max_tokens"] = opts["max_tokens"]
     chat_req = ChatRequest(
         model=request.model,
         messages=[{"role": m.role, "content": m.content} for m in request.messages],
-        max_tokens=opts.get("max_tokens", 512),
         temperature=opts.get("temperature", 0.7),
         stream=request.stream,
         timeout=timeout_s,
         scene_3d=request.scene_3d,
+        **chat_options,
     )
 
     if request.scene_3d:

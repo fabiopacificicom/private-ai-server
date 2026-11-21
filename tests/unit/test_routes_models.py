@@ -136,6 +136,29 @@ def test_local_gguf_is_catalogued_with_native_backend(tmp_path, monkeypatch):
     assert "native llama.cpp" in entry["description"]
 
 
+def test_model_scan_excludes_lock_directories_and_auxiliary_gguf(tmp_path, monkeypatch):
+    lock = tmp_path / "hub" / ".locks" / "models--owner--model"
+    lock.mkdir(parents=True)
+    snapshot = tmp_path / "hub" / "models--owner--model" / "snapshots" / "revision"
+    snapshot.mkdir(parents=True)
+    model = snapshot / "model-Q4_K_M.gguf"
+    model.write_bytes(b"model")
+    (snapshot / "mmproj-BF16.gguf").write_bytes(b"projector")
+    state.model_meta["owner/model"] = {"local_path": str(lock)}
+    monkeypatch.setenv("HF_HOME", str(tmp_path))
+    monkeypatch.setattr(config, "MODELS_EXTRA_SCAN_DIRS", [])
+    monkeypatch.setattr(config, "OLLAMA_MODELS_DIR", None)
+    monkeypatch.setattr("routes.models.save_manifest", lambda: None)
+    monkeypatch.setattr("routes.models.check_services", lambda: {})
+    monkeypatch.setattr("routes.models.scene_scores", lambda: {})
+
+    result = asyncio.run(list_models())
+    entries = {item["model"]: item for item in result["models"]}
+    assert entries["owner/model"]["local_path"] == str(snapshot)
+    assert str(model) in entries
+    assert not any("mmproj" in name for name in entries)
+
+
 def test_glm_and_qwen_aliases_load_via_native_gguf_backend(tmp_path, monkeypatch):
     import loader
     import model_cache as mcache
