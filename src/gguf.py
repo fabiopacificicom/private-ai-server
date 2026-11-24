@@ -219,6 +219,11 @@ def load_gguf(model_name: str, gguf_path: str) -> None:
     if not os.path.isfile(gguf_path):
         raise RuntimeError(f"GGUF file not found: {gguf_path}")
 
+    if "inkling-2-mini" in os.path.basename(gguf_path).lower():
+        from inkling_backend import load_inkling
+        load_inkling(model_name, gguf_path, mcache.cache_model)
+        return
+
     # Option-1 deployment (validated 2026-11-09): route GGUF inference through the
     # standalone llama-server binary with the MoE expert cache instead of the
     # llama-cpp-python binding. The binding does NOT expose moe_cache/cpu_moe;

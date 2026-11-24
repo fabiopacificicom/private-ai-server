@@ -208,9 +208,15 @@ async def _stream_gguf(messages, max_tokens: int, temperature: float):
 
     def _generate() -> None:
         try:
-            for chunk in llm(prompt_text, max_tokens=max_tokens, temperature=temperature,
-                             stop=stop, stream=True):
-                delta = chunk["choices"][0].get("text", "")
+            if getattr(llm, "native_chat", False):
+                from inkling_backend import chat_completion
+                chunks = chat_completion(llm, messages, max_tokens, temperature, stream=True)
+            else:
+                chunks = llm(prompt_text, max_tokens=max_tokens, temperature=temperature,
+                             stop=stop, stream=True)
+            for chunk in chunks:
+                choice = chunk["choices"][0]
+                delta = choice.get("delta", {}).get("content", "") if getattr(llm, "native_chat", False) else choice.get("text", "")
                 if delta:
                     try:
                         loop.call_soon_threadsafe(_safe_put, "delta", delta)
@@ -430,12 +436,17 @@ def generate_response(request: ChatRequest, model_name: str, prompt: str, backen
             gguf.wait_for_inference_lock()
             try:
                 start = time.time_ns()
-                output = llm(prompt_text, max_tokens=request.max_tokens,
-                             temperature=request.temperature, stop=stop)
+                if getattr(llm, "native_chat", False):
+                    from inkling_backend import chat_completion
+                    output = chat_completion(llm, request.messages, request.max_tokens, request.temperature)
+                    text = (output["choices"][0]["message"].get("content") or "").strip()
+                else:
+                    output = llm(prompt_text, max_tokens=request.max_tokens,
+                                 temperature=request.temperature, stop=stop)
+                    text = output["choices"][0]["text"].strip()
                 duration = time.time_ns() - start
             finally:
                 gguf.release_inference_lock()
-            text = output["choices"][0]["text"].strip()
         except Exception as e:
             detail = f"GGUF generation failed: {e}"
             # Context overflow is a client error, not a server fault — return a
