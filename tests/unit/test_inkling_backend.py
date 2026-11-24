@@ -17,6 +17,9 @@ def test_inkling_command_uses_standard_server_flags(tmp_path):
     assert cmd[cmd.index("--device") + 1] == "CUDA0"
     assert cmd[cmd.index("-ngl") + 1] == "all"
     assert cmd[cmd.index("--fit") + 1] == "off"
+    assert cmd[cmd.index("--flash-attn") + 1] == "on"
+    assert cmd[cmd.index("--cache-type-k") + 1] == "q4_0"
+    assert cmd[cmd.index("--cache-type-v") + 1] == "q4_0"
 
 
 def test_inkling_native_chat_forwards_messages_and_tools(monkeypatch, tmp_path):

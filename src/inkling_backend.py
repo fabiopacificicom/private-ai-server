@@ -15,7 +15,8 @@ class InklingServerModel(MoeServerModel):
         return [
             self.binary, "-m", self.model_path, "--host", "127.0.0.1",
             "--port", str(self._port), "--device", "CUDA0",
-            "-ngl", "all", "--fit", "off",
+            "-ngl", "all", "--fit", "off", "--flash-attn", "on",
+            "--cache-type-k", "q4_0", "--cache-type-v", "q4_0",
             "-t", str(self.n_threads), "-c", str(self.n_ctx),
             "-b", str(self.n_batch), "--no-webui",
         ]
@@ -34,7 +35,7 @@ def load_inkling(model_name, gguf_path, cache_model):
         binary = r"D:\llama-build\inkling-b12675-cuda12\llama-server.exe"
     if not binary:
         raise RuntimeError("Set INKLING_LLAMA_SERVER_BIN to a compatible llama-server binary")
-    n_ctx = int(os.getenv("INKLING_N_CTX", "4096"))
+    n_ctx = int(os.getenv("INKLING_N_CTX", "12288"))
     start = time.time_ns()
     model = InklingServerModel(gguf_path, binary=binary, n_ctx=n_ctx)
     try:
