@@ -1337,7 +1337,7 @@ async function sendChat(route = null) {
         const asset = (data.assets || []).find((item) =>
           item.format === 'glb' && item.encoding === 'base64');
         if (!asset || typeof asset.data !== 'string') throw new Error('Server response did not contain a GLB asset.');
-        threeViewerModule = await import('/static/three-viewer.js?v=2');
+        threeViewerModule = await import('/static/three-viewer.js?v=3');
         await add3DMessage(threeViewerModule.assetToBlob(asset), 'Generated 3D scene');
       }
       conversation.push({ role: 'assistant', content: fullText });
@@ -1393,6 +1393,7 @@ async function add3DMessage(blob, label) {
   viewer.className = 'model-viewer';
   const status = document.createElement('div');
   status.className = 'gen-meta';
+  status.setAttribute('role', 'status');
   status.textContent = 'Loading 3D asset…';
   bubble.append(title, viewer, status);
   wrap.appendChild(bubble);
@@ -1400,7 +1401,7 @@ async function add3DMessage(blob, label) {
   updateWelcome();
   scrollToBottom();
   try {
-    threeViewerModule = await import('/static/three-viewer.js?v=2');
+    threeViewerModule = await import('/static/three-viewer.js?v=3');
     await threeViewerModule.renderGlb(viewer, blob);
     if (!wrap.isConnected) return false;
     status.textContent = 'Drag to rotate · scroll or pinch to zoom';
@@ -1413,6 +1414,7 @@ async function add3DMessage(blob, label) {
     download.download = 'model.glb';
     download.textContent = 'Download GLB';
     actions.appendChild(download);
+    threeViewerModule.add3mfDownload(actions, blob, status);
     bubble.appendChild(actions);
     return true;
   } catch (error) {
@@ -1426,7 +1428,7 @@ async function show3DSample() {
   const button = document.getElementById('sample3d');
   button.disabled = true;
   try {
-    threeViewerModule = await import('/static/three-viewer.js?v=2');
+    threeViewerModule = await import('/static/three-viewer.js?v=3');
     const blob = await threeViewerModule.createSampleGlb();
     await add3DMessage(blob, '3D sample · not model-generated');
   } catch (error) {
@@ -1728,7 +1730,7 @@ async function generateImage3D() {
     const data = await response.json();
     const asset = (data.assets || []).find((item) => item.format === 'glb' && item.encoding === 'base64');
     if (!asset || typeof asset.data !== 'string') throw new Error('Server response did not contain a GLB asset.');
-    threeViewerModule = await import('/static/three-viewer.js?v=2');
+    threeViewerModule = await import('/static/three-viewer.js?v=3');
     await add3DMessage(threeViewerModule.assetToBlob(asset), 'TripoSR · ' + file.name);
     setGenStatus('3D model generated and saved.');
   } catch (error) {
@@ -1770,7 +1772,7 @@ async function generateText3D() {
     }
     const asset = (data.assets || []).find((item) => item.format === 'glb' && item.encoding === 'base64');
     if (!asset) throw new Error('Server response did not contain a GLB asset.');
-    threeViewerModule = await import('/static/three-viewer.js?v=2');
+    threeViewerModule = await import('/static/three-viewer.js?v=3');
     const modelBlob = threeViewerModule.assetToBlob(asset);
     const imageBytes = Uint8Array.from(atob(image.data), (char) => char.charCodeAt(0));
     const imageBlob = new Blob([imageBytes], { type: image.mime_type });

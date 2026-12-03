@@ -761,6 +761,13 @@ must remain attached and have a nonzero size while loading. The renderer rejects
 GLBs over 50 MiB and external resources; rendering requires WebGL. In
 `/text-to-3d`, `image.data` separately contains the base64 intermediate image.
 
+In the web UI, each 3D preview offers **Download GLB** and **Download 3MF**.
+The 3MF export is generated locally in the browser, converts glTF metres/Y-up
+to millimetres/Z-up, and includes geometry only (no colors, materials or
+textures). Check dimensions, mesh integrity and supports in Bambu Studio or
+another slicer before printing. Animated, instanced and external-resource models
+are not supported by the 3MF exporter.
+
 #### Evaluate local text models
 
 The sequential runner records each result in the server database and saves

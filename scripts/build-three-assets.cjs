@@ -6,6 +6,7 @@ const destination = path.join('static', 'vendor', 'three');
 for (const file of [
   'build/three.module.js',
   'examples/jsm/loaders/GLTFLoader.js',
+  'examples/jsm/libs/fflate.module.js',
   'examples/jsm/exporters/GLTFExporter.js',
   'examples/jsm/controls/OrbitControls.js',
   'examples/jsm/utils/BufferGeometryUtils.js',

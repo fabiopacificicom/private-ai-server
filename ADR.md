@@ -185,6 +185,8 @@ The server must:
   deployments do not require Node.js.
 - **Local 3D asset viewer.** Three.js renders self-contained GLB files in the
   browser; image-to-3D model inference runs in a separate loopback service.
+  The UI can export geometry-only 3MF locally, converting glTF metres/Y-up to
+  millimetres/Z-up. Slicer validation remains necessary before printing.
 - **Text-to-3D orchestration.** The server may chain its image sibling and the
   local image-to-3D service, returning the intermediate image and persisted GLB.
   `/text-to-3d` exposes the chain; `/image-to-3d` accepts raw image bytes.

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 export { assetToBlob, renderGlb, renderAsset, disposeViewers } from './pai-3d-render/index.js';
+export { add3mfDownload } from './pai-3mf-download.js';
 
 export async function createSampleGlb() {
   const group = new THREE.Group();
