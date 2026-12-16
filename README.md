@@ -3,13 +3,17 @@
 A self-hosted, Ollama-compatible **local AI stack** that runs entirely on your own
 hardware. It combines a GPU-optimized FastAPI server (`app.py` + `src/`) with a
 **native Windows desktop app and installer** (Tauri + NSIS) that walks non-technical
-users through setup, plus a **web UI** for Chat, Image, Video, and Audio.
+users through setup, plus a **web UI** for Chat, Image, Video, 3D, and Audio.
 
 The server dynamically loads Hugging Face language models with GPU acceleration,
 automatic 4-bit quantization for large models, explicit download control, and
-intelligent caching. It also **orchestrates sibling microservices** (Open Fantasia
-for image & video generation, Olly Voice for speech) so a single entry point covers
-text, vision, image, video, and voice.
+intelligent caching — accelerated by a **Rust PyO3 inference core** providing
+continuous batching and speculative decoding. It exposes **OpenAI-compatible**
+(`/v1/chat/completions` with native tool calling) and **Ollama-compatible** APIs,
+runs a **text-to-3D generation pipeline** (image → GLB/3MF with a reusable viewer),
+and **orchestrates sibling microservices** (Open Fantasia for image, video & 3D
+generation, Olly Voice for speech) so a single entry point covers text, vision,
+image, video, 3D, and voice.
 
 > **Current status — v1.2.0**: Production-ready. Local inference orchestrator with
 > model modality classification, sibling-server orchestration, a Rust PyO3 inference
@@ -24,30 +28,35 @@ text, vision, image, video, and voice.
 
 **What it does:** Runs a private local inference stack on your machine — a FastAPI
 server that loads and serves LLMs from Hugging Face Hub with GPU acceleration,
-automatic quantization, and intelligent caching, plus a desktop installer and web UI
-so you never need a terminal.
+automatic quantization, and intelligent caching, backed by a Rust continuous-batching
+inference core; exposes OpenAI- and Ollama-compatible APIs; generates 3D scenes from
+text; and ships a desktop installer plus a web UI so you never need a terminal.
 
 **Why use it:**
 
-- 🚀 **GPU-optimized**: Prefers vLLM backend, falls back to transformers with CUDA support
-- 💾 **Smart memory management**: Automatic 4-bit quantization for models >20GB, LRU cache with configurable limits
+- 🚀 **GPU-optimized**: Prefers vLLM backend, falls back to transformers with CUDA support, plus a llama-cpp GGUF backend with CUDA
+- ⚡ **Rust inference core**: PyO3 continuous batching + speculative decoding wired into the generation path; AWQ engine path; long-context (250k) with context compression
+- 💾 **Smart memory management**: Automatic 4-bit quantization for large models, LRU cache with configurable limits, MoE layer-split + expert-cache backend
 - 🎯 **Explicit control**: Models must be explicitly pulled before use (no surprise downloads during inference)
-- 🔧 **Production-ready**: Background job system for non-blocking downloads, CUDA OOM prevention, MoE/custom model support
-- 📊 **Observable**: Comprehensive diagnostics endpoints (`/health`, `/status`, `/diag`, `/jobs`)
-- 🔄 **Streaming**: Real-time response streaming with Server-Sent Events (SSE)
+- 🔧 **Production-ready**: Background job system for non-blocking downloads, CUDA OOM prevention, MoE/custom model support, opt-in API-key enforcement
+- 📊 **Observable**: Comprehensive diagnostics endpoints (`/health`, `/status`, `/diag`, `/jobs`) + authenticated inference dashboard with configurable widgets
+- 🔄 **Streaming**: Real-time response streaming with Server-Sent Events (SSE) on both chat and OpenAI-compatible routes
+- 🔌 **API compatibility**: OpenAI `/v1/chat/completions` with native tool calling + Ollama `/api/chat`, `/api/tags` with NDJSON streaming
 - 🖥️ **No-terminal setup**: Native Windows installer with an 8-screen guided setup wizard (Tauri + NSIS)
-- 🌐 **Web UI**: Chat, Image, Video, and Audio modes served directly by the server, with a UI style picker, rich model catalogue pickers, and a request-context inspector
-- 🧩 **Sibling orchestration**: Routes image & video generation (Open Fantasia) and speech (Olly Voice) from one entry point
+- 🌐 **Web UI**: Chat, Image, Video, Text-to-3D, and Audio modes served directly by the server, with a UI style picker, rich model catalogue pickers, and a request-context inspector
+- 🧊 **3D pipeline**: Text → prompt image (Open Fantasia) → TripoSR GLB, with scene persistence, evaluation, reusable viewer, and GLB/3MF downloads
+- 🧩 **Sibling orchestration**: Routes image, video & 3D generation (Open Fantasia) and speech (Olly Voice) from one entry point
 
 **Key Features:**
 
-- **Backends**: vLLM (preferred for max GPU performance) → Transformers pipeline fallback → llama-cpp (GGUF)
-- **Auto-quantization**: 4-bit (q4/nf4) for models exceeding threshold using bitsandbytes
+- **Backends**: vLLM (preferred for max GPU performance) → Transformers pipeline fallback → llama-cpp (GGUF) → Rust PyO3 core (batching + speculative decoding)
+- **Auto-quantization**: 4-bit (q4/nf4) for models exceeding threshold using bitsandbytes; AWQ engine path for quantized checkpoints
 - **Streaming responses**: Server-Sent Events (SSE) for real-time text generation
+- **Tool calling**: Native function calling via the OpenAI-compatible API (Qwen3 `<tool_call>` translation, GLM/Qwen GGUF support)
 - **Non-blocking downloads**: Background `/pull` jobs with status tracking
 - **LRU caching**: Configurable model cache with automatic eviction
 - **CUDA-optimized**: Memory fragmentation prevention, aggressive cleanup, RTX 4090 tested
-- **MoE support**: Handles custom configs (Qwen3-Omni) with `trust_remote_code` fallback
+- **MoE support**: Handles custom configs (Qwen3-Omni) with `trust_remote_code` fallback; layer-split + expert-cache backends for GGUF MoE
 - **Health monitoring**: `/health` endpoint for load balancers and production deployments
 
 ## Quick Start
@@ -1139,11 +1148,24 @@ install commands) so you can see which siblings are up and install the missing o
 
 ```
 ai-server-py/
- app.py                    # Main FastAPI server
+ app.py                    # Main FastAPI server (modular router assembly)
  requirements.txt          # Python dependencies
  setup_cuda_pytorch.ps1    # CUDA setup helper (Windows)
+ src/                      # Modular server package
+    routes/                # API routers (chat, models, ollama, v1, siblings, system)
+    gguf.py                # llama-cpp GGUF backend + quant resolution
+    rust_core_runtime.py   # Rust PyO3 inference core bridge (batching + speculative decoding)
+    inference_core.py      # Pure-Python fallback inference core
+    moe_server.py          # llama-server MoE expert-cache backend
+    long_context.py        # Long-context + context compression
+    quant.py               # Quantization decisions (bitsandbytes / AWQ)
+    auth.py                # Admin credentials + hashed client API keys
+    scene3d.py             # Text-to-3D pipeline (image → GLB)
+ inference_core_rb/        # Rust PyO3 crate (continuous batching + speculative decoding)
+ desktop/                  # Tauri desktop app + NSIS installer frontend
+ static/                   # Web UI (chat, catalogue pickers, 3D viewer, styles)
  scripts/
-    dai-cazzo.ps1        # Test script
+    dai-cazzo.ps1          # Test script
  .specs/                   # Feature specs and plans
 ```
 
@@ -1155,7 +1177,9 @@ ai-server-py/
 - `bitsandbytes`: 4-bit quantization
 - `accelerate`: Device mapping for large models
 - `vllm` (optional): High-performance inference
+- `llama-cpp-python` (optional): GGUF inference backend
 - `huggingface_hub`: Model downloads
+- Rust toolchain (optional): builds `inference_core_rb` PyO3 extension (`.pyd` on Windows)
 
 ### Running Tests
 
