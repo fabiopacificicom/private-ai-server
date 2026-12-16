@@ -153,6 +153,18 @@ This directory contains all project specifications, plans, reviews, and document
 **Status**: ✅ Implemented (v1.1.0)  
 **When to read**: Understanding the installer / desktop app / server bundling
 
+#### [plans/feature-webui-catalog-picker-context-panel.md](plans/feature-webui-catalog-picker-context-panel.md)
+
+**Purpose**: Spec for the web UI catalogue pickers, broken-snapshot repair, and request-context panel (plus follow-ups: style picker, empty states, model info modal)  
+**Status**: ✅ Implemented  
+**When to read**: Understanding the catalogue picker / info modal / context panel design
+
+#### [plans/feature-model-delete-sidebar-toggle.md](plans/feature-model-delete-sidebar-toggle.md)
+
+**Purpose**: Spec for delete-from-disk (single + bulk) and the sidebar collapse toggle move  
+**Status**: ✅ Implemented  
+**When to read**: Understanding the model delete endpoint guards and bulk UI
+
 ---
 
 #### [plans/muse-glimmer-support-plan.md](plans/muse-glimmer-support-plan.md)
@@ -245,6 +257,20 @@ Implementation → SERVER-REVIEW.md → ROADMAP.md updates
 - **Release installer with guided setup** (Tauri + NSIS)
 - Single-command release packaging
 - Chat UI redesign + case-study screenshots
+
+### v1.1.0+ (Web UI catalogue & context milestone) — COMPLETED
+
+- Rich model catalogue pickers (Hub pull + active model) with resource-fit badges + quantization variants
+- Model info modal with Hub model card + link to the model page
+- Broken HF snapshot detection + repair
+- Editable system prompt + live request-context inspector
+- CSS-only UI style picker (classic / aurora / paper / terminal)
+- Consistent empty states across all lists
+- Delete models from disk — single + bulk multi-select
+- Trending catalogue cache with refresh button
+
+Specs: [plans/feature-webui-catalog-picker-context-panel.md](plans/feature-webui-catalog-picker-context-panel.md),
+[plans/feature-model-delete-sidebar-toggle.md](plans/feature-model-delete-sidebar-toggle.md)
 
 ### v1.5 (Phase 2 — Advanced Features) — NEXT UP
 
@@ -370,5 +396,5 @@ See [ROADMAP.md](ROADMAP.md) for complete version history and future plans.
 
 ---
 
-**Last Updated**: December 17, 2025  
-**Next Review**: March 2026 (or at v1.0 release)
+**Last Updated**: December 16, 2026  
+**Next Review**: At Phase 2 (v1.5) kickoff

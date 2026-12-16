@@ -24,6 +24,18 @@
 - ✅ Chat UI redesigned to match the setup wizard (dark theme, collapsible sidebar)
 - ✅ Case-study screenshots + updated README / ADR / CHANGELOG
 
+**Web UI Milestone (post-v1.1.0)**: ✅ COMPLETED (`feature/webui-catalog-picker-context-panel`)
+
+- ✅ Rich model catalogue pickers — Hub pull + active model (`8dffbeb`)
+- ✅ Broken HF snapshot detection + repair, LFM3-1.7B fixed (`8dffbeb`)
+- ✅ Editable system prompt + live request-context inspector (`8dffbeb`)
+- ✅ CSS-only UI style picker (classic / aurora / paper / terminal) + sidebar toggle move (`4ce87b6`)
+- ✅ Consistent empty states + model info modal with Hub model card (`e5df47f`)
+- ✅ Local resource-fit badges + quantization variants (`547c7f2`)
+- ✅ Trending catalogue cache + refresh button (`547c7f2`)
+- ✅ Delete models from disk — single + bulk multi-select (`e968b9d`)
+- ✅ Fresh web UI screenshots (Playwright) + README / ROADMAP refresh
+
 **Next Up**: See the "Next Up" section below (Phase 2: Advanced Features, v1.5).
 
 **Production Features**:
@@ -170,6 +182,31 @@
 - `scripts/` (installer bootstrap, env provisioning, release packaging)
 - `static/` (setup-wizard UI polish, chat UI redesign)
 - `server.spec`, `app.py` (server bundling + version alignment)
+
+---
+
+## ✅ COMPLETED: Web UI Catalogue & Context Milestone (post-v1.1.0)
+
+**Goal**: Turn the web UI's plain dropdowns into rich catalogue pickers, surface the resources each model needs, and make the chat area transparent about what gets submitted.
+
+**Status**: ✅ **COMPLETED** on branch `feature/webui-catalog-picker-context-panel` (commits `8dffbeb` → `e968b9d` + docs).
+
+### ✅ Done
+
+- **Rich catalogue pickers** (`8dffbeb`) — Hub pull picker and active-model picker render rich rows (modality badge, author, downloads, likes, last-updated, gated flag); keyboard navigation; hidden selects kept as source of truth so existing consumers are untouched.
+- **Broken-snapshot repair** (`8dffbeb`) — `/models` and `/api/tags` flag 0-byte reparse-point snapshots as `integrity: "broken"`; a Repair button re-materialises files from cached blobs (fixes LFM3-1.7B).
+- **System prompt + context inspector** (`8dffbeb`) — user-editable system prompt persisted in localStorage feeds `buildPayload()`; the context panel shows the exact message array (roles, char counts, copy-as-JSON).
+- **UI style picker** (`4ce87b6`) — CSS-only themes (classic / aurora / paper / terminal) keyed on `:root[data-style=...]`, persisted in `localStorage['pai-ui-style']`; mobile-first sidebar toggle moved to the chat-header action group.
+- **Empty states + model info modal** (`e5df47f`) — unified `buildEmptyState()` across all lists; `GET /hub/model/{repo_id}` returns hub metadata + README model card (200 KB cap) rendered in `#modelInfoModal` with a link to the Hub page.
+- **Resource fit + quantization** (`547c7f2`) — `GET /system/resources` powers per-row fit badges; `GET /hub/search?sort=downloads` seeds a cached trending catalogue with a refresh button; the info modal lists quantized variants per model.
+- **Delete from disk** (`e968b9d`) — `POST /models/delete` with path guards (scan dirs, WSL-mount mapping, whole `models--*` repo dirs); single-row delete + bulk multi-select mode in the active-model picker; sidebar collapse toggle moved into `div.brand`.
+- **Docs + screenshots** — web UI screenshots recaptured with Playwright (chat, collapsed, catalogue, image, video, audio, style picker); README screenshots table, feature list, and roadmap refreshed.
+
+### Files touched
+
+- `src/routes/models.py` (delete endpoint, hub model endpoint, system resources)
+- `static/app.js`, `static/index.html`, `static/styles.css` (pickers, modal, themes, bulk delete)
+- `assets/screenshots/` (fresh UI captures), `README.md`, `.specs/ROADMAP.md`, `.specs/plans/`
 
 ---
 
@@ -1057,6 +1094,18 @@ See `CONTRIBUTING.md` for development workflow.
 ---
 
 ## Changelog
+
+### v1.1.0+ (post-release — Web UI catalogue & context milestone, branch `feature/webui-catalog-picker-context-panel`)
+
+- Rich model catalogue pickers for Hub pull + active model (badges, author, downloads, likes, updated date, gated flag)
+- Broken HF snapshot detection + repair endpoint (LFM3-1.7B fixed)
+- Editable system prompt + live request-context inspector panel
+- CSS-only UI style picker (classic / aurora / paper / terminal), mobile-first
+- Consistent empty states + model info modal with Hub model card (`GET /hub/model/{repo_id}`)
+- Local resource-fit badges (`GET /system/resources`) + quantized-variant lists
+- Trending catalogue cache with refresh (`GET /hub/search?sort=downloads`)
+- Delete models from disk — single + bulk multi-select (`POST /models/delete`)
+- Fresh web UI screenshots (Playwright) + README / ROADMAP refresh
 
 ### v1.3 (in progress — release installer with guided setup)
 

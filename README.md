@@ -12,8 +12,10 @@ for image & video generation, Olly Voice for speech) so a single entry point cov
 text, vision, image, video, and voice.
 
 > **Current status — v1.1.0**: Production-ready. Local inference orchestrator with
-> model modality classification, sibling-server orchestration, web UI, and a native
-> guided-setup installer. See [Roadmap](#roadmap) for details.
+> model modality classification, sibling-server orchestration, a full-featured web UI
+> (style picker, model catalogue with resource-fit + quantization info, model delete,
+> request-context inspector), and a native guided-setup installer. See
+> [Roadmap](#roadmap) for details.
 
 [![Hippocratic License HL3-LAW-MIL-SV](https://img.shields.io/static/v1?label=Hippocratic%20License&message=HL3-LAW-MIL-SV&labelColor=5e2751&color=bc8c3d)](https://firstdonoharm.dev/version/3/0/law-mil-sv.html)
 
@@ -33,7 +35,7 @@ so you never need a terminal.
 - 📊 **Observable**: Comprehensive diagnostics endpoints (`/health`, `/status`, `/diag`, `/jobs`)
 - 🔄 **Streaming**: Real-time response streaming with Server-Sent Events (SSE)
 - 🖥️ **No-terminal setup**: Native Windows installer with an 8-screen guided setup wizard (Tauri + NSIS)
-- 🌐 **Web UI**: Chat, Image, Video, and Audio modes served directly by the server
+- 🌐 **Web UI**: Chat, Image, Video, and Audio modes served directly by the server, with a UI style picker, rich model catalogue pickers, and a request-context inspector
 - 🧩 **Sibling orchestration**: Routes image & video generation (Open Fantasia) and speech (Olly Voice) from one entry point
 
 **Key Features:**
@@ -135,7 +137,8 @@ Linux/WSL/CI.
 ### Screenshots
 
 The **guided setup wizard** walks through 8 screens and the **web UI** provides
-Chat, Image, and Audio modes. All screenshots live in [`assets/screenshots/`](assets/screenshots/).
+Chat, Image, Video, and Audio modes. All screenshots live in
+[`assets/screenshots/`](assets/screenshots/) and were captured from the running app.
 
 #### Setup wizard (native installer)
 
@@ -152,9 +155,35 @@ Chat, Image, and Audio modes. All screenshots live in [`assets/screenshots/`](as
 
 #### Web UI
 
-| Chat | Chat (collapsed sidebar) | Image | Audio |
+| Chat | Chat (collapsed sidebar) | Model catalogue |
+|---|---|---|
+| ![Chat](assets/screenshots/ui-chat.png) | ![Chat collapsed](assets/screenshots/ui-chat-collapsed.png) | ![Model catalogue](assets/screenshots/ui-model-catalogue.png) |
+
+| Image | Video | Audio | UI style picker |
 |---|---|---|---|
-| ![Chat](assets/screenshots/ui-chat.png) | ![Chat collapsed](assets/screenshots/ui-chat-collapsed.png) | ![Image](assets/screenshots/ui-image.png) | ![Audio](assets/screenshots/ui-audio.png) |
+| ![Image](assets/screenshots/ui-image.png) | ![Video](assets/screenshots/ui-video.png) | ![Audio](assets/screenshots/ui-audio.png) | ![Style picker](assets/screenshots/ui-style-picker.png) |
+
+The web UI includes:
+
+- **Model catalogue pickers** — the Hub pull picker and the active-model picker render rich
+  rows (modality badge, author, downloads, likes, last-updated, gated flag) instead of plain
+  dropdowns, with search, keyboard navigation, and per-row **Info** buttons that open the
+  model card from the Hub with a link to the full model page.
+- **Resource-fit badges** — each catalogue entry shows the resources required to run the
+  model locally and whether the current system has enough (via `GET /system/resources`),
+  plus the available **quantized variants** per model so you can pick a quant that fits.
+- **Trending catalogue cache** — the pull picker loads the Hub trending list on open and
+  caches it; the refresh button next to the search icon re-pulls fresh results on demand.
+- **Delete from disk** — active-model rows offer single delete plus a bulk multi-select
+  delete mode (`POST /models/delete`), guarded to the model scan directories.
+- **Request-context inspector** — the chat area exposes an editable system prompt and a
+  live panel showing the exact message array that will be submitted (roles, char counts,
+  copy-as-JSON).
+- **UI style picker** — four CSS-only themes (classic, aurora, paper, terminal) restyle
+  colors, fonts, spacing, card shapes, and animations without changing functionality; the
+  choice persists per browser. All layouts stay mobile-first.
+- **Consistent empty states** — every list (models, hub search, jobs, peers, evaluations)
+  renders the same empty-state block on first install or empty queries.
 
 ### WSL2 Startup (Linux / vLLM mode)
 
@@ -1214,6 +1243,19 @@ See [`.specs/ROADMAP.md`](.specs/ROADMAP.md) for detailed feature roadmap and ti
 - ✅ Native installer with guided setup (Tauri + NSIS, 8-screen wizard)
 - ✅ Server packaging (PyInstaller, ~30 MB bootstrap under NSIS 2 GB limit)
 
+**Post-v1.1.0 Web UI Milestone**: ✅ COMPLETED (branch `feature/webui-catalog-picker-context-panel`)
+
+- ✅ Rich model catalogue pickers for Hub pull + active model (badges, author, downloads, likes, updated date, gated flag)
+- ✅ Model info modal with full Hub model card + link to the model page (`GET /hub/model/{repo_id}`)
+- ✅ Local resource-fit badges + quantized-variant lists per model (`GET /system/resources`)
+- ✅ Trending catalogue cache with refresh button in the pull picker (`GET /hub/search?sort=downloads`)
+- ✅ Delete models from disk — single + bulk multi-select (`POST /models/delete`)
+- ✅ Broken HF snapshot detection + repair (LFM3-1.7B case)
+- ✅ Editable system prompt + live request-context inspector panel
+- ✅ CSS-only UI style picker (classic / aurora / paper / terminal), mobile-first
+- ✅ Consistent empty-state blocks across all lists
+- ✅ Sidebar collapse toggle moved into the brand header
+
 **Next Release (v1.5)**: Advanced Features
 
 - 🔄 Multi-turn conversation sessions
@@ -1229,6 +1271,11 @@ See [`.specs/ROADMAP.md`](.specs/ROADMAP.md) for detailed feature roadmap and ti
 - v2.0: Production hardening (auth, monitoring, scaling)
 - v2.5: Ecosystem integration (OpenAI API, LangChain)
 - v3.0: Performance optimizations (batching, speculative decoding)
+
+**Recent Web UI work** (post-v1.1.0, on `feature/webui-catalog-picker-context-panel`):
+catalogue pickers, resource-fit + quantization info, model info modal, bulk delete,
+request-context inspector, and the CSS-only style picker — see the Roadmap section above
+and [`.specs/ROADMAP.md`](.specs/ROADMAP.md) changelog.
 
 ---
 
