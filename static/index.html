@@ -250,6 +250,30 @@
     .model-info-meta .stat-label { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
     .model-info-meta .stat-value { font-size: 0.85rem; font-weight: 600; word-break: break-word; }
     .model-info-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.9rem; }
+    .model-info-section-title {
+      font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--text-muted); margin: 0.9rem 0 0.4rem;
+    }
+    .model-info-resources, .quant-list {
+      border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.5rem 0.7rem;
+      display: flex; flex-direction: column; gap: 0.3rem;
+    }
+    .res-row, .quant-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 0.6rem;
+      font-size: 0.78rem;
+    }
+    .res-label { color: var(--text-muted); }
+    .res-value { font-weight: 600; }
+    .res-note { font-size: 0.7rem; color: var(--text-muted); margin-top: 0.2rem; }
+    .quant-size { color: var(--text-muted); font-size: 0.72rem; white-space: nowrap; }
+    .quant-repos-title { font-size: 0.72rem; color: var(--text-muted); margin: 0.5rem 0 0.25rem; }
+    .quant-repo-link { color: var(--accent, #4f8ef7); text-decoration: none; word-break: break-all; }
+    .quant-repo-link:hover { text-decoration: underline; }
+    .picker-badge.fit-badge { font-weight: 700; }
+    .fit-badge.fit-ok { background: var(--success); color: #fff; }
+    .fit-badge.fit-tight { background: #f0c64f; color: #1c2028; }
+    .fit-badge.fit-cpu { background: #7c93b8; color: #fff; }
+    .fit-badge.fit-no { background: var(--danger); color: #fff; }
     .model-info-card {
       white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.78rem; line-height: 1.55;
       background: var(--log-bg); border: 1px solid var(--border); border-radius: 0.6rem;
@@ -1247,6 +1271,7 @@
       <div class="flex gap-2">
         <input id="pullSearch" class="ui-input ui-input-sm" aria-label="Search Hugging Face Hub" placeholder="Search Hugging Face Hub…">
         <button id="pullSearchBtn" class="ui-button ui-outline ui-button-sm" title="Search the Hub" aria-label="Search the Hub"><i data-lucide="search" aria-hidden="true"></i></button>
+        <button id="pullRefreshBtn" class="ui-button ui-outline ui-button-sm" title="Refresh trending models catalogue" aria-label="Refresh trending models catalogue"><i data-lucide="refresh-cw" aria-hidden="true"></i></button>
       </div>
       <select id="hubSelect" class="ui-select ui-select-sm mt-2" style="display:none;">
         <option value="">Select a model to pull…</option>
@@ -1541,7 +1566,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
-  <script src="/static/app.js?v=55"></script>
+  <script src="/static/app.js?v=57"></script>
 </body>
 
 </html>

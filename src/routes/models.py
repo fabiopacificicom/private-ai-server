@@ -365,7 +365,7 @@ def _hf_file_ref(model_name: str) -> Optional[str]:
     ),
     tags=["models"],
 )
-async def hub_search(q: str = "", limit: int = 20):
+async def hub_search(q: str = "", limit: int = 20, sort: Optional[str] = None):
     if not config.hf_hub_available:
         raise HTTPException(status_code=500, detail="huggingface_hub not available.")
     try:
@@ -378,7 +378,11 @@ async def hub_search(q: str = "", limit: int = 20):
                 api.list_models, search=q.strip(), limit=limit
             )
         else:
-            models = await asyncio.to_thread(api.list_models, limit=limit)
+            kwargs: Dict[str, Any] = {"limit": limit}
+            if sort == "downloads":
+                # Trending catalogue: most-downloaded models first.
+                kwargs["sort"] = "downloads"
+            models = await asyncio.to_thread(api.list_models, **kwargs)
         results = [
             {
                 "id": m.modelId,
@@ -398,6 +402,26 @@ async def hub_search(q: str = "", limit: int = 20):
     except Exception as e:
         config.log.exception("Hub search failed for %r", q)
         raise HTTPException(status_code=502, detail=f"Hub search failed: {e}")
+
+
+def _estimate_bytes(info: Any) -> Optional[int]:
+    """Estimate on-disk size in bytes from safetensors parameter counts.
+
+    Uses the per-dtype parameter counts reported by the hub; unknown dtypes
+    fall back to a 2-byte (fp16) assumption.
+    """
+    st = getattr(info, "safetensors", None)
+    params = getattr(st, "parameters", None)
+    if not params:
+        return None
+    bytes_per_param = {
+        "F64": 8, "F32": 4, "BF16": 2, "F16": 2,
+        "I8": 1, "U8": 1, "I32": 4, "I64": 8, "BOOL": 1,
+    }
+    total = 0
+    for dtype, count in params.items():
+        total += count * bytes_per_param.get(str(dtype).upper(), 2)
+    return total
 
 
 @router.get(
@@ -431,6 +455,9 @@ async def hub_model_info(repo_id: str):
     except Exception:
         config.log.debug("No README.md model card for %r", repo_id)
 
+    estimated = _estimate_bytes(info)
+    quantized_repos = await asyncio.to_thread(_find_quantized_repos, repo_id)
+
     return {
         "id": info.modelId,
         "author": getattr(info, "author", None),
@@ -443,8 +470,77 @@ async def hub_model_info(repo_id: str):
         "gated": getattr(info, "gated", None),
         "private": getattr(info, "private", None),
         "modality": classify_modality(info.modelId),
+        "estimated_bytes": estimated,
+        "quant_variants": _quant_variants(repo_id, estimated),
+        "quantized_repos": quantized_repos,
         "card": card,
     }
+
+
+_QUANT_VARIANTS = (
+    ("4-bit (NF4)", 0.30, ["4bit", "4-bit", "nf4", "int4", "w4a16", "awq", "gptq"]),
+    ("8-bit", 0.55, ["8bit", "8-bit", "int8", "w8a16", "fp8"]),
+    ("FP16 / BF16", 1.0, ["fp16", "bf16", "float16", "bfloat16", "half"]),
+)
+
+
+def _quant_variants(repo_id: str, estimated_bytes: Optional[int]) -> List[Dict[str, Any]]:
+    """List quantization variants for a repo with estimated on-disk sizes.
+
+    Only the FP16/BF16 variant is guaranteed to exist (it is what safetensors
+    params describe); lower-bit variants are estimates of what quantized
+    re-uploads of the same model would typically require.
+    """
+    variants = []
+    for label, ratio, _markers in _QUANT_VARIANTS:
+        size = int(estimated_bytes * ratio) if estimated_bytes else None
+        variants.append({"label": label, "estimated_bytes": size})
+    return variants
+
+
+def _find_quantized_repos(repo_id: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Search the hub for quantized re-uploads of a model repo.
+
+    Looks for repos whose id shares the trailing name segment and carries a
+    quantization marker (e.g. 'unsloth/Llama-3.2-1B-Instruct-GGUF').
+    """
+    if not config.hf_hub_available:
+        return []
+    try:
+        from huggingface_hub import HfApi
+
+        name = repo_id.split("/")[-1].lower()
+        api = HfApi()
+        candidates = api.list_models(search=repo_id, limit=50)
+        results = []
+        for m in candidates:
+            mid = m.modelId
+            if mid.lower() == repo_id.lower():
+                continue
+            tail = mid.split("/")[-1].lower()
+            if name not in tail:
+                continue
+            tags = " ".join((m.tags or []) + [mid]).lower()
+            if not any(marker in tags for _label, _ratio, markers in _QUANT_VARIANTS
+                       for marker in markers):
+                continue
+            size = None
+            try:
+                size = _download_size(m, None)
+            except Exception:
+                pass
+            results.append({
+                "id": mid,
+                "downloads": getattr(m, "downloads", None),
+                "likes": getattr(m, "likes", None),
+                "last_modified": m.last_modified.isoformat() if m.last_modified else None,
+            })
+            if len(results) >= limit:
+                break
+        return results
+    except Exception as exc:
+        config.log.debug("Quantized repo search failed for %r: %s", repo_id, exc)
+        return []
 
 
 @router.post(

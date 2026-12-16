@@ -2172,6 +2172,58 @@ function renderModelInfo(body, info, modelName) {
       '</div><div class="stat-value">' + escapeHtml(String(value)) + '</div></div>';
   }
   html += '</div>';
+
+  // Resource requirements vs. this machine's capacity.
+  const fit = fitAssessment(info);
+  html += '<div class="model-info-section-title">Local resources</div>';
+  if (!fit) {
+    html += '<div class="picker-empty">Size could not be estimated for this model (no parameter count reported by the hub).</div>';
+  } else {
+    const cap = fit.cap;
+    const meta = FIT_META[fit.level];
+    html += '<div class="model-info-resources">';
+    html += '<div class="res-row"><span class="res-label">Model ≈ FP16/BF16</span><span class="res-value">' +
+      escapeHtml(fmtBytesShort(fit.fp16)) + '</span></div>';
+    if (fit.q4 != null) {
+      html += '<div class="res-row"><span class="res-label">Model ≈ 4-bit</span><span class="res-value">' +
+        escapeHtml(fmtBytesShort(fit.q4)) + '</span></div>';
+    }
+    if (cap.hasGpu) {
+      html += '<div class="res-row"><span class="res-label">VRAM total</span><span class="res-value">' +
+        escapeHtml(fmtBytesShort(cap.gpuTotal)) + '</span></div>';
+      html += '<div class="res-row"><span class="res-label">VRAM free</span><span class="res-value">' +
+        escapeHtml(fmtBytesShort(cap.gpuFree)) + '</span></div>';
+    } else {
+      html += '<div class="res-row"><span class="res-label">VRAM</span><span class="res-value">no GPU detected</span></div>';
+    }
+    if (cap.ramAvailable != null) {
+      html += '<div class="res-row"><span class="res-label">RAM available</span><span class="res-value">' +
+        escapeHtml(fmtBytesShort(cap.ramAvailable)) + '</span></div>';
+    }
+    html += '<div class="res-row"><span class="res-label">Verdict</span><span class="res-value">' +
+      '<span class="picker-badge fit-badge fit-' + fit.level + '">' + escapeHtml(meta.label) + '</span></span></div>';
+    html += '<div class="res-note">' + escapeHtml(meta.title) + ' Weights-only estimate; runtime adds KV-cache and overhead.</div>';
+    html += '</div>';
+  }
+
+  // Quantization variants + quantized re-uploads found on the hub.
+  html += '<div class="model-info-section-title">Quantization options</div>';
+  const variants = info.quant_variants || [];
+  if (variants.length) {
+    html += '<div class="quant-list">';
+    for (const v of variants) {
+      html += '<div class="quant-row"><span>' + escapeHtml(v.label) + '</span><span class="quant-size">' +
+        escapeHtml(v.estimated_bytes != null ? '≈ ' + fmtBytesShort(v.estimated_bytes) : 'size unknown') +
+        '</span></div>';
+    }
+    html += '</div>';
+  }
+  const quantRepos = info.quantized_repos || [];
+  if (quantRepos.length) {
+    html += '<div class="quant-repos-title">Quantized versions on the hub</div>';
+    html += '<div class="quant-list" id="quantRepoList"></div>';
+  }
+
   const tags = (info.tags || []).filter((t) =>
     !t.startsWith('region:') && !t.startsWith('arxiv:') && t !== 'transformers');
   if (tags.length) {
@@ -2185,6 +2237,29 @@ function renderModelInfo(body, info, modelName) {
     html += '<div class="picker-empty">No model card (README.md) found on the hub for this repo.</div>';
   }
   body.innerHTML = html;
+  // Quantized repo rows contain clickable links, so build them as DOM nodes.
+  const quantList = body.querySelector('#quantRepoList');
+  if (quantList) {
+    for (const qr of quantRepos) {
+      const row = document.createElement('div');
+      row.className = 'quant-row';
+      const link = document.createElement('a');
+      link.href = 'https://huggingface.co/' + qr.id;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.className = 'quant-repo-link';
+      link.textContent = qr.id;
+      row.appendChild(link);
+      const meta = [];
+      if (qr.downloads != null) meta.push(Number(qr.downloads).toLocaleString() + ' downloads');
+      if (qr.likes != null) meta.push('♥ ' + qr.likes);
+      const metaEl = document.createElement('span');
+      metaEl.className = 'quant-size';
+      metaEl.textContent = meta.join(' · ');
+      row.appendChild(metaEl);
+      quantList.appendChild(row);
+    }
+  }
 }
 
 async function repairModel(model, button) {
@@ -2205,79 +2280,246 @@ async function repairModel(model, button) {
   }
 }
 
+// Build one hub model row shared by the trending catalogue and live search results.
+function buildHubRow(m) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'picker-row' + (m.id === hubSelected ? ' selected' : '');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(m.id === hubSelected));
+  const name = document.createElement('div');
+  name.className = 'picker-name';
+  name.textContent = m.id;
+  const sub = document.createElement('div');
+  sub.className = 'picker-sub';
+  const modBadge = document.createElement('span');
+  modBadge.className = 'picker-badge';
+  modBadge.textContent = MODALITY_LABELS[m.modality] || m.pipeline_tag || 'model';
+  sub.appendChild(modBadge);
+  if (m.author) {
+    const author = document.createElement('span');
+    author.textContent = m.author;
+    sub.appendChild(author);
+  }
+  if (m.downloads != null) {
+    const dl = document.createElement('span');
+    dl.textContent = (m.downloads / 1000).toFixed(1) + 'k downloads';
+    sub.appendChild(dl);
+  }
+  if (m.likes != null) {
+    const likes = document.createElement('span');
+    likes.textContent = '♥ ' + m.likes;
+    sub.appendChild(likes);
+  }
+  if (m.last_modified) {
+    const mod = document.createElement('span');
+    mod.textContent = 'updated ' + m.last_modified.slice(0, 10);
+    sub.appendChild(mod);
+  }
+  if (m.gated) {
+    const gated = document.createElement('span');
+    gated.className = 'picker-badge badge-gated';
+    gated.textContent = 'gated';
+    sub.appendChild(gated);
+  }
+  row.appendChild(name);
+  row.appendChild(sub);
+  const actions = document.createElement('div');
+  actions.className = 'picker-actions';
+  const info = document.createElement('button');
+  info.type = 'button';
+  info.className = 'picker-info-btn';
+  info.textContent = 'Info';
+  info.title = 'Show model card and details from the Hugging Face hub';
+  info.addEventListener('click', (event) => {
+    event.stopPropagation();
+    openModelInfo(m.id);
+  });
+  actions.appendChild(info);
+  row.appendChild(actions);
+  row.addEventListener('click', () => {
+    hubSelected = m.id;
+    const select = document.getElementById('hubSelect');
+    if (!Array.from(select.options).some((o) => o.value === m.id)) {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.id;
+      select.appendChild(opt);
+    }
+    select.value = m.id;
+    renderHubCatalogue();
+  });
+  return row;
+}
+
 function renderHubCatalogue() {
   const container = document.getElementById('hubCatalogue');
   container.replaceChildren();
   if (!hubResults.length) { container.hidden = true; return; }
   container.hidden = false;
-  hubResults.forEach((m) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'picker-row' + (m.id === hubSelected ? ' selected' : '');
-    row.setAttribute('role', 'option');
-    row.setAttribute('aria-selected', String(m.id === hubSelected));
-    const name = document.createElement('div');
-    name.className = 'picker-name';
-    name.textContent = m.id;
-    const sub = document.createElement('div');
-    sub.className = 'picker-sub';
-    const modBadge = document.createElement('span');
-    modBadge.className = 'picker-badge';
-    modBadge.textContent = MODALITY_LABELS[m.modality] || m.pipeline_tag || 'model';
-    sub.appendChild(modBadge);
-    if (m.author) {
-      const author = document.createElement('span');
-      author.textContent = m.author;
-      sub.appendChild(author);
-    }
-    if (m.downloads != null) {
-      const dl = document.createElement('span');
-      dl.textContent = (m.downloads / 1000).toFixed(1) + 'k downloads';
-      sub.appendChild(dl);
-    }
-    if (m.likes != null) {
-      const likes = document.createElement('span');
-      likes.textContent = '♥ ' + m.likes;
-      sub.appendChild(likes);
-    }
-    if (m.last_modified) {
-      const mod = document.createElement('span');
-      mod.textContent = 'updated ' + m.last_modified.slice(0, 10);
-      sub.appendChild(mod);
-    }
-    if (m.gated) {
-      const gated = document.createElement('span');
-      gated.className = 'picker-badge badge-gated';
-      gated.textContent = 'gated';
-      sub.appendChild(gated);
-    }
-    row.appendChild(name);
-    row.appendChild(sub);
-    row.addEventListener('click', () => {
-      hubSelected = m.id;
-      const select = document.getElementById('hubSelect');
-      if (!Array.from(select.options).some((o) => o.value === m.id)) {
-        const opt = document.createElement('option');
-        opt.value = m.id;
-        opt.textContent = m.id;
-        select.appendChild(opt);
-      }
-      select.value = m.id;
-      renderHubCatalogue();
-    });
-    container.appendChild(row);
+  hubResults.forEach((m) => container.appendChild(buildHubRow(m)));
+  renderHubFitBadges();
+}
+
+// ------------------------------------------------------------------
+// Local-fit estimation: compare hub model size estimates with device capacity
+// ------------------------------------------------------------------
+let systemResources = null;
+
+function fmtBytesShort(n) {
+  if (n == null) return '?';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = n; let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' ' + units[i];
+}
+
+// Rough weights→bytes factor per precision (weights only; runtime overhead extra).
+const DTYPE_BYTES = { fp16: 2, bf16: 2, q4: 0.55, q8: 1.05 };
+
+async function fetchSystemResources() {
+  try {
+    const res = await fetch('/system/resources');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    systemResources = await res.json();
+  } catch (err) {
+    systemResources = null;
+  }
+  renderHubFitBadges();
+}
+
+function systemCapacity() {
+  if (!systemResources) return null;
+  const gpus = systemResources.gpus || [];
+  const gpuTotal = gpus.reduce((s, g) => s + (g.total_bytes || 0), 0);
+  const gpuFree = gpus.reduce((s, g) => s + (g.free_bytes || 0), 0);
+  return {
+    gpuTotal, gpuFree,
+    ramTotal: systemResources.ram_total_bytes,
+    ramAvailable: systemResources.ram_available_bytes,
+    hasGpu: gpuTotal > 0,
+  };
+}
+
+// Estimate the on-disk / VRAM footprint of a hub model at a given precision.
+// Prefers the hub's exact safetensors param count; falls back to the model id.
+function estimateModelBytes(m, dtype) {
+  if (m.estimated_bytes != null) return m.estimated_bytes * DTYPE_BYTES[dtype];
+  const id = (m.id || '').toLowerCase();
+  const num = id.match(/(\d+(?:\.\d+)?)\s*b\b/);
+  if (!num) return null;
+  return parseFloat(num[1]) * 1e9 * DTYPE_BYTES[dtype];
+}
+
+function fitAssessment(m) {
+  const cap = systemCapacity();
+  if (!cap) return null;
+  const fp16 = estimateModelBytes(m, 'fp16');
+  if (fp16 == null) return null;
+  const q4 = estimateModelBytes(m, 'q4');
+  const fitsGpuFp16 = cap.gpuTotal >= fp16;
+  const fitsGpuQ4 = q4 != null && cap.gpuTotal >= q4;
+  const fitsRam = cap.ramAvailable != null && cap.ramAvailable >= fp16;
+  let level;
+  if (fitsGpuFp16) level = 'ok';
+  else if (fitsGpuQ4) level = 'tight';
+  else if (fitsRam) level = 'cpu';
+  else level = 'no';
+  return { fp16, q4, level, cap };
+}
+
+const FIT_META = {
+  ok: { label: 'FITS', title: 'Model weights fit fully in VRAM at FP16/BF16.' },
+  tight: { label: 'Q4', title: 'Too big for VRAM at FP16; fits at 4-bit quantization.' },
+  cpu: { label: 'CPU', title: 'Does not fit in VRAM; can run from system RAM (slower).' },
+  no: { label: 'TOO BIG', title: 'Estimated footprint exceeds both VRAM and available RAM.' },
+};
+
+function renderHubFitBadges() {
+  const container = document.getElementById('hubCatalogue');
+  if (container.hidden) return;
+  const rows = container.querySelectorAll('.picker-row');
+  hubResults.forEach((m, i) => {
+    const row = rows[i];
+    if (!row) return;
+    const fit = fitAssessment(m);
+    const existing = row.querySelector('.picker-badge.fit-badge');
+    if (existing) existing.remove();
+    if (!fit) return;
+    const meta = FIT_META[fit.level];
+    const badge = document.createElement('span');
+    badge.className = 'picker-badge fit-badge fit-' + fit.level;
+    badge.textContent = meta.label + ' · ~' + fmtBytesShort(fit.fp16);
+    badge.title = meta.title + ' FP16 ≈ ' + fmtBytesShort(fit.fp16) +
+      (fit.q4 != null ? ', 4-bit ≈ ' + fmtBytesShort(fit.q4) : '') +
+      (fit.cap.gpuTotal ? ' · VRAM ' + fmtBytesShort(fit.cap.gpuTotal) : ' · no GPU');
+    const sub = row.querySelector('.picker-sub');
+    sub.insertBefore(badge, sub.firstChild);
   });
 }
 
 // ------------------------------------------------------------------
 // Pull model (searchable Hub select + progress)
 // ------------------------------------------------------------------
+let hubTrending = [];          // cached trending catalogue (sorted by downloads)
+let hubTrendingLoadedAt = 0;   // epoch ms of the cached catalogue
+let hubTrendingLoading = false;
+const HUB_TRENDING_TTL_MS = 30 * 60 * 1000;
+
+function setHubCatalogueLoading(message) {
+  const container = document.getElementById('hubCatalogue');
+  container.hidden = false;
+  container.innerHTML = '<div class="picker-empty">' + escapeHtml(message) + '</div>';
+}
+
+function renderTrendingCatalogue() {
+  hubResults = hubTrending;
+  renderHubCatalogue();
+}
+
+async function loadTrendingCatalogue(force) {
+  const container = document.getElementById('hubCatalogue');
+  const refreshBtn = document.getElementById('pullRefreshBtn');
+  if (hubTrendingLoading) return;
+  if (!force && hubTrending.length && Date.now() - hubTrendingLoadedAt < HUB_TRENDING_TTL_MS) {
+    renderTrendingCatalogue();
+    return;
+  }
+  hubTrendingLoading = true;
+  if (refreshBtn) refreshBtn.disabled = true;
+  setHubCatalogueLoading('Loading trending models…');
+  try {
+    // Sort by downloads so the cached catalogue is a trending list.
+    const res = await fetch('/hub/search?q=&limit=50&sort=downloads');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    hubTrending = data.models || [];
+    hubTrendingLoadedAt = Date.now();
+    renderTrendingCatalogue();
+    fetchSystemResources();
+  } catch (err) {
+    container.replaceChildren();
+    if (hubTrending.length) {
+      container.appendChild(buildEmptyState('wifi-off', 'Could not refresh the catalogue: ' + err.message));
+      renderTrendingCatalogue();
+    } else {
+      container.appendChild(buildEmptyState('wifi-off', 'Could not load trending models: ' + err.message));
+    }
+  } finally {
+    hubTrendingLoading = false;
+    if (refreshBtn) refreshBtn.disabled = false;
+  }
+}
 async function searchHub() {
   const q = document.getElementById('pullSearch').value.trim();
   const container = document.getElementById('hubCatalogue');
   hubSelected = '';
   document.getElementById('hubSelect').value = '';
-  if (!q) { container.hidden = true; container.replaceChildren(); return; }
+  if (!q) {
+    // Empty query: fall back to the cached trending catalogue.
+    loadTrendingCatalogue(false);
+    return;
+  }
   container.hidden = false;
   container.innerHTML = '<div class="picker-empty">Searching…</div>';
   try {
@@ -2584,6 +2826,10 @@ function init() {
   document.getElementById('pullBtn').addEventListener('click', pullModel);
   document.getElementById('sample3d').addEventListener('click', show3DSample);
   document.getElementById('pullSearchBtn').addEventListener('click', searchHub);
+  document.getElementById('pullRefreshBtn').addEventListener('click', () => {
+    document.getElementById('pullSearch').value = '';
+    loadTrendingCatalogue(true);
+  });
   document.getElementById('pullSearch').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); searchHub(); }
   });
@@ -2606,6 +2852,7 @@ function init() {
 
   refreshModels();
   refreshPullJobs();
+  loadTrendingCatalogue(false);
   setInterval(refreshPullJobs, 3000);
   refreshSceneEvaluations();
   setInterval(refreshSceneEvaluations, 5000);

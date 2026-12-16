@@ -90,8 +90,39 @@ async def monitor_resources():
             "gguf_gpu_layers": os.getenv("GGUF_N_GPU_LAYERS", "-1")}
 
 
-@router.get(
-    "/health",
+@router.get("/system/resources", tags=["system"])
+async def system_resources():
+    """Device capacity used by the UI to judge whether a hub model fits locally.
+
+    Returns GPU VRAM (free/total per device) and system RAM so the frontend can
+    compare against per-model size estimates from the hub.
+    """
+    devices = []
+    if config.torch is not None:
+        try:
+            if config.torch.cuda.is_available():
+                for index in range(config.torch.cuda.device_count()):
+                    free, total = config.torch.cuda.mem_get_info(index)
+                    devices.append({
+                        "name": config.torch.cuda.get_device_name(index),
+                        "free_bytes": free, "total_bytes": total,
+                    })
+        except Exception as exc:
+            config.log.exception("Error collecting system resources")
+            return {"gpus": [], "ram_total_bytes": None, "ram_available_bytes": None,
+                    "error": str(exc)}
+    ram_total = ram_available = None
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        ram_total, ram_available = vm.total, vm.available
+    except Exception:
+        config.log.debug("psutil unavailable; RAM metrics omitted")
+    return {"gpus": devices, "ram_total_bytes": ram_total,
+            "ram_available_bytes": ram_available}
+
+
+@router.get("/health",
     summary="Liveness probe",
     description="Returns overall health, uptime, cache stats, and GPU memory metrics.",
     tags=["system"],
