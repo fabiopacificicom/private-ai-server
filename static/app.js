@@ -57,6 +57,35 @@ function renderIcons() {
 })();
 
 (function () {
+  const picker = document.getElementById('stylePicker');
+  if (!picker) return;
+  const options = Array.from(picker.querySelectorAll('.style-option'));
+  const validStyles = options.map((option) => option.dataset.style);
+  let style = 'classic';
+  try {
+    const saved = localStorage.getItem('pai-ui-style');
+    if (saved && validStyles.includes(saved)) style = saved;
+  }
+  catch (error) { console.warn('Style preference unavailable:', error); }
+  function applyStyle() {
+    document.documentElement.dataset.style = style;
+    options.forEach((option) => {
+      option.setAttribute('aria-checked', option.dataset.style === style ? 'true' : 'false');
+    });
+  }
+  applyStyle();
+  options.forEach((option) => {
+    option.addEventListener('click', () => {
+      style = option.dataset.style;
+      applyStyle();
+      picker.removeAttribute('open');
+      try { localStorage.setItem('pai-ui-style', style); }
+      catch (error) { console.warn('Could not save style preference:', error); }
+    });
+  });
+})();
+
+(function () {
   const panel = document.getElementById('settingsPanel');
   const toggle = document.getElementById('settingsToggle');
   const form = document.getElementById('settingsForm');

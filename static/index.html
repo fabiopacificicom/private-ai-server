@@ -974,6 +974,178 @@
     @media (max-width: 768px) and (prefers-reduced-motion: reduce) {
       body.mobile-sidebar-open .sidebar { animation: none; }
     }
+    /* ===== UI style picker ===== */
+    .style-picker { position: relative; flex-shrink: 0; }
+    .style-picker summary { display: grid; place-items: center; cursor: pointer; list-style: none; }
+    .style-picker summary::-webkit-details-marker { display: none; }
+    .style-picker[open] summary { border-color: var(--accent); color: var(--text); }
+    .style-picker-menu {
+      position: absolute; z-index: 60; top: calc(100% + .5rem); right: 0;
+      display: grid; gap: .25rem; width: min(280px, calc(100vw - 1.5rem));
+      padding: .5rem; border: 1px solid var(--border); border-radius: .9rem;
+      background: var(--bg-2); box-shadow: 0 14px 38px #0007;
+    }
+    .style-option {
+      display: flex; align-items: center; gap: .65rem; width: 100%;
+      padding: .5rem .6rem; border: 1px solid transparent; border-radius: .65rem;
+      background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+    }
+    .style-option:hover { background: var(--surface-raised); border-color: var(--border); }
+    .style-option[aria-checked="true"] { border-color: var(--accent); background: var(--surface-raised); }
+    .style-option-text { display: flex; flex-direction: column; gap: .05rem; min-width: 0; }
+    .style-option-text b { font-size: .82rem; }
+    .style-option-text small { font-size: .7rem; color: var(--text-muted); }
+    .style-swatch {
+      flex-shrink: 0; width: 34px; height: 24px; border-radius: .45rem;
+      border: 1px solid #0004; background-size: cover;
+    }
+    .swatch-classic { background: linear-gradient(135deg, #111a2b 55%, #294d91 55%); }
+    .swatch-aurora { background: linear-gradient(135deg, #131a2c 45%, #39d0c3 45%, #7a6cff 90%); }
+    .swatch-paper { background: linear-gradient(135deg, #f6f1e7 55%, #b3541e 55%); }
+    .swatch-terminal { background: linear-gradient(135deg, #060a07 55%, #33ff99 55%); }
+
+    /* ===== Aurora — soft glow, rounded panels, animated backdrop ===== */
+    :root[data-style="aurora"] {
+      --bg: #0d1220; --bg-2: #141b2e; --bg-3: #1e2840;
+      --accent: #39d0c3; --accent-2: #7a6cff;
+      --text: #eaf2ff; --text-muted: #9fb0cc; --border: #2b3854;
+      --surface: #182136; --surface-raised: #1f2a44; --log-bg: #0a0f1c;
+      --user-bubble: linear-gradient(135deg, #2f6fd8, #6a58e8); --assistant-bubble: #16203a;
+      --studio-line: #2b3854; --studio-card: #161f36; --studio-subtle: #9fb0cc;
+      --studio-accent: #39d0c3; --studio-bg: #0d1220;
+      color-scheme: dark;
+    }
+    :root[data-style="aurora"] .sidebar { border-radius: 1.4rem; background: linear-gradient(170deg, #16203a, #101728); }
+    :root[data-style="aurora"] .sidebar-group { border: none; border-radius: 1.2rem; background: var(--studio-card); box-shadow: 0 6px 22px #0005; }
+    :root[data-style="aurora"] .sidebar-group summary { border-radius: 1.2rem; }
+    :root[data-style="aurora"] .stat, :root[data-style="aurora"] .services-panel,
+    :root[data-style="aurora"] .model-meta, :root[data-style="aurora"] .monitor-card {
+      border: none; border-radius: 1rem; background: #1a2440; box-shadow: 0 4px 16px #0004;
+    }
+    :root[data-style="aurora"] .dashboard-widget:hover, :root[data-style="aurora"] .dashboard-widget:focus-within {
+      transform: translateY(-2px); box-shadow: 0 10px 26px #39d0c322;
+    }
+    :root[data-style="aurora"] .chat-header { background: #121a2e; border-color: var(--border); }
+    :root[data-style="aurora"] .input-area { background: #121a2e; border-color: var(--border); }
+    :root[data-style="aurora"] .input-row textarea { border-radius: 1rem; background: #1a2440; }
+    :root[data-style="aurora"] .sidebar-toggle-btn { border-radius: .85rem; }
+    :root[data-style="aurora"] .brand-logo { background: linear-gradient(135deg, #39d0c3, #7a6cff); box-shadow: 0 8px 26px #39d0c340; }
+    :root[data-style="aurora"] .ui-primary { background: linear-gradient(135deg, #2f6fd8, #6a58e8); }
+    :root[data-style="aurora"] .ui-primary:hover { filter: brightness(1.1); }
+    :root[data-style="aurora"] .main, :root[data-style="aurora"] .messages {
+      background:
+        radial-gradient(60% 50% at 15% 0%, #39d0c31f 0, transparent 60%),
+        radial-gradient(50% 45% at 85% 10%, #7a6cff26 0, transparent 60%),
+        radial-gradient(ellipse at 55% -25%, #1b2c4a 0, #0d1220 65%);
+    }
+    :root[data-style="aurora"] .msg .bubble { border-radius: 1.1rem; }
+    :root[data-style="aurora"] .msg.user .bubble { color: #fff; box-shadow: 0 6px 20px #4f6ff83d; }
+    :root[data-style="aurora"] .msg.assistant .bubble { border-color: var(--border); }
+    @keyframes aurora-drift {
+      0% { background-position: 0% 0%, 100% 0%, 0 0; }
+      50% { background-position: 12% 6%, 88% 14%, 0 0; }
+      100% { background-position: 0% 0%, 100% 0%, 0 0; }
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      :root[data-style="aurora"] .messages { animation: aurora-drift 26s ease-in-out infinite; }
+      :root[data-style="aurora"] .msg { animation: msg-rise .35s ease-out both; }
+      @keyframes msg-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    }
+
+    /* ===== Paper — warm light, serif headings, generous spacing ===== */
+    :root[data-style="paper"] {
+      --bg: #f6f1e7; --bg-2: #fdfaf3; --bg-3: #ece4d3;
+      --accent: #b3541e; --accent-2: #7a5c2e;
+      --text: #33291c; --text-muted: #7a6a52; --border: #d8ccb4;
+      --surface: #fdfaf3; --surface-raised: #f3ecdd; --log-bg: #f8f3e8;
+      --user-bubble: #b3541e; --assistant-bubble: #fffdf7;
+      --studio-line: #d8ccb4; --studio-card: #fdfaf3; --studio-subtle: #7a6a52;
+      --studio-accent: #b3541e; --studio-bg: #f6f1e7;
+      color-scheme: light;
+    }
+    :root[data-style="paper"] body, :root[data-style="paper"] .main, :root[data-style="paper"] .messages {
+      background:
+        repeating-linear-gradient(0deg, #00000006 0 1px, transparent 1px 3px),
+        repeating-linear-gradient(90deg, #00000004 0 1px, transparent 1px 3px),
+        #f6f1e7;
+    }
+    :root[data-style="paper"] .workspace-heading h5, :root[data-style="paper"] .sidebar-group summary,
+    :root[data-style="paper"] .welcome h1, :root[data-style="paper"] .monitor-card h6,
+    :root[data-style="paper"] .settings-group h3, :root[data-style="paper"] .brand-title {
+      font-family: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, 'Times New Roman', serif;
+      letter-spacing: 0;
+    }
+    :root[data-style="paper"] .sidebar { background: #fdfaf3; border-right: 1px solid var(--border); }
+    :root[data-style="paper"] .sidebar-group { border: none; border-radius: .4rem; background: #fdfaf3; box-shadow: 0 2px 8px #33291c14; }
+    :root[data-style="paper"] .stat, :root[data-style="paper"] .services-panel,
+    :root[data-style="paper"] .model-meta, :root[data-style="paper"] .monitor-card {
+      border: none; border-radius: .4rem; background: #f3ecdd; box-shadow: 0 1px 4px #33291c10;
+    }
+    :root[data-style="paper"] .chat-header { background: #fdfaf3; border-color: var(--border); }
+    :root[data-style="paper"] .input-area { background: #fdfaf3; border-color: var(--border); }
+    :root[data-style="paper"] .input-row textarea { background: #fffdf7; }
+    :root[data-style="paper"] .sidebar-toggle-btn { border-radius: .4rem; }
+    :root[data-style="paper"] .ui-primary { background: #b3541e; }
+    :root[data-style="paper"] .ui-primary:hover { background: #9c4818; }
+    :root[data-style="paper"] .ui-outline-primary { color: #b3541e; border-color: #b3541e; }
+    :root[data-style="paper"] .mode-tab.active { background: #b3541e; border-color: #b3541e; }
+    :root[data-style="paper"] .brand-logo { background: linear-gradient(145deg, #c96a2e, #8a6a33); border-radius: .5rem; }
+    :root[data-style="paper"] .sidebar { gap: 1.3rem; }
+    :root[data-style="paper"] .msg .bubble { border-radius: .6rem; }
+    :root[data-style="paper"] .msg.user .bubble { color: #fff; }
+    :root[data-style="paper"] .msg.assistant .bubble { border-color: var(--border); box-shadow: 0 1px 4px #33291c10; }
+    :root[data-style="paper"] .gpu-chart .line { stroke: #b3541e; }
+    :root[data-style="paper"] .gpu-chart .point { fill: #d97b3f; stroke: #b3541e; }
+
+    /* ===== Terminal — monospace, phosphor green, sharp corners ===== */
+    :root[data-style="terminal"] {
+      --bg: #060a07; --bg-2: #0a100c; --bg-3: #101a12;
+      --accent: #33ff99; --accent-2: #7dffb8;
+      --text: #c8ffd9; --text-muted: #6fa884; --border: #1d3a28;
+      --surface: #0c130e; --surface-raised: #111c14; --log-bg: #040705;
+      --user-bubble: #0f2c1a; --assistant-bubble: #0a120d;
+      --studio-line: #1d3a28; --studio-card: #0c130e; --studio-subtle: #6fa884;
+      --studio-accent: #33ff99; --studio-bg: #060a07;
+      color-scheme: dark;
+    }
+    :root[data-style="terminal"] body { font-family: ui-monospace, 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace; }
+    :root[data-style="terminal"] .workspace-heading h5, :root[data-style="terminal"] .sidebar-group summary,
+    :root[data-style="terminal"] .brand-title, :root[data-style="terminal"] .welcome h1 {
+      font-family: inherit; letter-spacing: .02em; text-transform: uppercase;
+    }
+    :root[data-style="terminal"] .sidebar { background: #0a100c; border-right: 1px solid var(--border); }
+    :root[data-style="terminal"] .sidebar-group { border-radius: 0; border: 1px solid var(--border); background: var(--studio-card); }
+    :root[data-style="terminal"] .stat, :root[data-style="terminal"] .services-panel,
+    :root[data-style="terminal"] .model-meta, :root[data-style="terminal"] .monitor-card {
+      border-radius: 0; border-color: var(--border); background: #0c130e;
+    }
+    :root[data-style="terminal"] .chat-header { background: #0a100c; border-color: var(--border); }
+    :root[data-style="terminal"] .input-area { background: #0a100c; border-color: var(--border); }
+    :root[data-style="terminal"] .input-row textarea { border-radius: 0; background: #0c130e; }
+    :root[data-style="terminal"] .sidebar-toggle-btn { border-radius: 0; }
+    :root[data-style="terminal"] .ui-primary { background: #123d24; color: #33ff99; border: 1px solid #2a7a4a; }
+    :root[data-style="terminal"] .ui-primary:hover { background: #17502e; }
+    :root[data-style="terminal"] .ui-outline-primary { color: #33ff99; border-color: #2a7a4a; }
+    :root[data-style="terminal"] .mode-tab.active { background: #123d24; border-color: #33ff99; color: #33ff99; }
+    :root[data-style="terminal"] .brand-logo { background: #0c130e; border: 1px solid #33ff99; border-radius: 0; box-shadow: 0 0 14px #33ff9933; }
+    :root[data-style="terminal"] .brand-logo svg { stroke: #33ff99; }
+    :root[data-style="terminal"] .brand-logo svg circle { fill: #33ff99; }
+    :root[data-style="terminal"] .monitor-kicker, :root[data-style="terminal"] .chart-value,
+    :root[data-style="terminal"] .monitor-kicker { color: #33ff99; }
+    :root[data-style="terminal"] .monitor-panel pre { color: #33ff99; background: #040705; }
+    :root[data-style="terminal"] .gpu-chart .line { stroke: #33ff99; }
+    :root[data-style="terminal"] .gpu-chart .point { fill: #7dffb8; stroke: #33ff99; }
+    :root[data-style="terminal"] .gpu-chart .pulse { fill: #33ff99; }
+    :root[data-style="terminal"] .msg .bubble { border-radius: 0; }
+    :root[data-style="terminal"] .msg.user .bubble { color: #c8ffd9; border: 1px solid #2a7a4a; }
+    :root[data-style="terminal"] .msg.assistant .bubble { border-color: var(--border); }
+    :root[data-style="terminal"] .main, :root[data-style="terminal"] .messages {
+      background:
+        repeating-linear-gradient(0deg, #33ff9908 0 1px, transparent 1px 4px),
+        #060a07;
+    }
+    :root[data-style="terminal"] :focus-visible { outline-color: #33ff99 !important; }
+    :root[data-style="terminal"] ::selection { background: #33ff99; color: #04140a; }
   </style>
 </head>
 
@@ -1109,10 +1281,30 @@
   <!-- Main -->
   <main class="main">
     <div class="chat-header">
-      <button id="mobileSidebarToggle" class="sidebar-toggle-btn mobile-sidebar-btn" type="button" aria-label="Open workspace menu" aria-controls="workspaceSidebar" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       <div class="workspace-heading"><span class="workspace-eyebrow">YOUR WORKSPACE</span><h5>Chat studio</h5></div>
       <span id="serverStatus" class="status-badge status-neutral">Connecting…</span>
       <div class="ml-auto flex items-center gap-2">
+        <details id="stylePicker" class="style-picker">
+          <summary class="sidebar-toggle-btn" aria-label="Pick interface style" title="Interface style"><i data-lucide="palette" aria-hidden="true"></i></summary>
+          <div class="style-picker-menu" role="menu" aria-label="Interface styles">
+            <button type="button" class="style-option" data-style="classic" role="menuitemradio" aria-checked="true">
+              <span class="style-swatch swatch-classic" aria-hidden="true"></span>
+              <span class="style-option-text"><b>Classic</b><small>Original studio look</small></span>
+            </button>
+            <button type="button" class="style-option" data-style="aurora" role="menuitemradio" aria-checked="false">
+              <span class="style-swatch swatch-aurora" aria-hidden="true"></span>
+              <span class="style-option-text"><b>Aurora</b><small>Soft glow · rounded panels</small></span>
+            </button>
+            <button type="button" class="style-option" data-style="paper" role="menuitemradio" aria-checked="false">
+              <span class="style-swatch swatch-paper" aria-hidden="true"></span>
+              <span class="style-option-text"><b>Paper</b><small>Warm light · serif headings</small></span>
+            </button>
+            <button type="button" class="style-option" data-style="terminal" role="menuitemradio" aria-checked="false">
+              <span class="style-swatch swatch-terminal" aria-hidden="true"></span>
+              <span class="style-option-text"><b>Terminal</b><small>Mono · phosphor green</small></span>
+            </button>
+          </div>
+        </details>
         <label class="text-sm mb-0" style="color:var(--text-muted)">Stream</label>
         <div class="switch-wrap switch-style mb-0">
           <input class="switch-input" type="checkbox" id="streamToggle" aria-label="Stream responses" checked>
@@ -1121,6 +1313,7 @@
         <button id="activityToggle" class="sidebar-toggle-btn" type="button" aria-label="Open activity panel" aria-expanded="false" aria-controls="activityPanel" title="System overview"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM15 4v16M7 9h4M7 13h4"/></svg></button>
         <button id="themeToggle" class="sidebar-toggle-btn" type="button" aria-label="Switch to light theme" title="Switch theme"><i data-lucide="sun-moon" aria-hidden="true"></i></button>
         <button id="settingsToggle" class="sidebar-toggle-btn" type="button" aria-label="Open settings" aria-expanded="false" aria-controls="settingsPanel" title="Server settings"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button>
+        <button id="mobileSidebarToggle" class="sidebar-toggle-btn mobile-sidebar-btn" type="button" aria-label="Open workspace menu" aria-controls="workspaceSidebar" aria-expanded="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
 
@@ -1305,7 +1498,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
-  <script src="/static/app.js?v=52"></script>
+  <script src="/static/app.js?v=53"></script>
 </body>
 
 </html>
