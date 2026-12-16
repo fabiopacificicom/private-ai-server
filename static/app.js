@@ -2044,7 +2044,11 @@ function renderModelPicker() {
     label.className = 'picker-group-label';
     label.textContent = MODALITY_LABELS[mod] || mod;
     list.appendChild(label);
-    rows.forEach((m) => list.appendChild(buildModelRow(m)));
+    rows.forEach((m) => {
+      const row = buildModelRow(m);
+      if (modelPickerBulkMode && modelPickerSelection.has(m.model)) row.classList.add('bulk-selected');
+      list.appendChild(row);
+    });
   });
 }
 
@@ -2084,6 +2088,12 @@ function buildModelRow(m) {
   row.appendChild(sub);
   const actions = document.createElement('div');
   actions.className = 'picker-actions';
+  const check = document.createElement('span');
+  check.className = 'picker-check';
+  check.textContent = '✓';
+  check.title = 'Selected for bulk delete';
+  row.appendChild(check);
+  row.dataset.model = m.model;
   const info = document.createElement('button');
   info.type = 'button';
   info.className = 'picker-info-btn';
@@ -2106,9 +2116,95 @@ function buildModelRow(m) {
     });
     actions.appendChild(repair);
   }
+  const del = document.createElement('button');
+  del.type = 'button';
+  del.className = 'picker-delete-btn';
+  del.textContent = 'Delete';
+  del.title = 'Delete this model from disk';
+  del.addEventListener('click', (event) => {
+    event.stopPropagation();
+    deleteModelFromDisk(m.model);
+  });
+  actions.appendChild(del);
   row.appendChild(actions);
-  row.addEventListener('click', () => selectModelByName(m.model));
+  row.addEventListener('click', () => {
+    if (modelPickerBulkMode) toggleModelSelection(m.model);
+    else selectModelByName(m.model);
+  });
   return row;
+}
+
+// ------------------------------------------------------------------
+// Model delete: single + bulk selection
+// ------------------------------------------------------------------
+
+let modelPickerBulkMode = false;
+const modelPickerSelection = new Set();
+
+function setModelPickerBulkMode(on) {
+  modelPickerBulkMode = on;
+  if (!on) modelPickerSelection.clear();
+  const toggleBtn = document.getElementById('modelPickerBulkBtn');
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('active', on);
+    toggleBtn.setAttribute('aria-pressed', String(on));
+    toggleBtn.title = on ? 'Exit selection mode' : 'Select models to delete in bulk';
+  }
+  const bar = document.getElementById('modelPickerBulkBar');
+  if (bar) {
+    bar.hidden = !on;
+    updateModelPickerBulkBar();
+  }
+  renderModelPicker();
+}
+
+function toggleModelSelection(name) {
+  if (modelPickerSelection.has(name)) modelPickerSelection.delete(name);
+  else modelPickerSelection.add(name);
+  updateModelPickerBulkBar();
+  document.querySelectorAll('#modelPickerList .picker-row[data-model]').forEach((row) => {
+    row.classList.toggle('bulk-selected', modelPickerSelection.has(row.dataset.model));
+  });
+}
+
+function updateModelPickerBulkBar() {
+  const count = modelPickerSelection.size;
+  const countEl = document.getElementById('modelPickerBulkCount');
+  if (countEl) countEl.textContent = String(count);
+  const delBtn = document.getElementById('modelPickerBulkDeleteBtn');
+  if (delBtn) delBtn.disabled = count === 0;
+}
+
+async function deleteModelsFromDisk(names) {
+  if (!names.length) return;
+  const label = names.length === 1 ? names[0] : names.length + ' models';
+  if (!window.confirm('Delete ' + label + ' from disk? This cannot be undone.')) return;
+  try {
+    const res = await fetch('/models/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ models: names }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'HTTP ' + res.status);
+    const results = data.results || [];
+    const failed = results.filter((r) => !r.deleted);
+    if (failed.length) {
+      setPullStatus('⚠ Deleted ' + (results.length - failed.length) + '/' + results.length +
+        '. Failed: ' + failed.map((r) => r.model + ' (' + r.detail + ')').join('; '), true);
+    } else {
+      setPullStatus('Deleted ' + label + ' from disk.');
+    }
+    modelPickerSelection.clear();
+    updateModelPickerBulkBar();
+    await refreshModels();
+  } catch (err) {
+    setPullStatus('❌ Delete failed: ' + err.message, true);
+  }
+}
+
+function deleteModelFromDisk(name) {
+  deleteModelsFromDisk([name]);
 }
 
 function buildEmptyState(iconName, text) {
@@ -2848,6 +2944,15 @@ function init() {
   });
   els.model.addEventListener('change', () => { updateModelMeta(); renderContextPanel(); });
   document.getElementById('modelPickerFilter').addEventListener('input', renderModelPicker);
+  document.getElementById('modelPickerBulkBtn').addEventListener('click', () => {
+    setModelPickerBulkMode(!modelPickerBulkMode);
+  });
+  document.getElementById('modelPickerBulkDeleteBtn').addEventListener('click', () => {
+    deleteModelsFromDisk(Array.from(modelPickerSelection));
+  });
+  document.getElementById('modelPickerBulkCancelBtn').addEventListener('click', () => {
+    setModelPickerBulkMode(false);
+  });
   document.getElementById('contextCopyBtn').addEventListener('click', copyContextJson);
 
   refreshModels();

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import re
 import shutil
 import uuid
 from datetime import datetime
@@ -604,6 +605,144 @@ async def _repair_snapshot(job_id: str, model_name: str) -> None:
             "finished_at": datetime.utcnow().isoformat() + "Z",
         })
         config.log.exception("Repair failed: %s (job=%s)", model_name, job_id)
+
+
+HF_REPO_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _delete_gguf_file(gguf_path: str) -> None:
+    """Delete a local GGUF file, guarded to configured model scan dirs."""
+    abs_path = os.path.abspath(gguf_path)
+    if not any(_path_within(abs_path, root) for root in _allowed_model_roots()):
+        raise HTTPException(status_code=400, detail="GGUF path is outside the configured model directories.")
+    if not os.path.isfile(abs_path):
+        raise HTTPException(status_code=404, detail="GGUF file not found on disk.")
+    os.remove(abs_path)
+
+
+def _allowed_model_roots() -> List[str]:
+    """Normalised directories where local model files may live (HF cache + extra scan dirs)."""
+    return [os.path.normcase(os.path.normpath(d))
+            for d in get_model_scan_dirs(os.getenv("HF_HOME") or "") + config.MODELS_EXTRA_SCAN_DIRS]
+
+
+def _path_within(path: str, root: str) -> bool:
+    """True when `path` is inside `root`. Handles Windows paths that reference WSL mounts
+    (e.g. `E:\\models\\...` matching a `/mnt/e/models` HF_HOME) by comparing drive letters.
+    Both sides are normalised with normcase before comparison (normcase lowercases on Windows)."""
+    norm_path = os.path.normcase(os.path.abspath(path))
+    norm_root = os.path.normcase(os.path.abspath(root))
+    if norm_path == norm_root or norm_path.startswith(norm_root + os.sep):
+        return True
+    # WSL-style mount: /mnt/e/models -> e:\models
+    import re as _re
+    m = _re.match(r"^/mnt/([a-z])(?:/(.*))?$", norm_root.replace("\\", "/"))
+    if m and len(norm_path) >= 2 and norm_path[1] == ":" and norm_path[0].lower() == m.group(1):
+        rest = (m.group(2) or "").replace("\\", "/").strip("/")
+        tail = norm_path[2:].replace("\\", "/").lstrip("/")
+        if not rest or tail == rest or tail.startswith(rest + "/"):
+            return True
+    return False
+
+
+def _delete_model_files(model_name: str) -> str:
+    """Delete a model's on-disk files. Returns a human-readable description of what was removed."""
+    meta = state.model_meta.get(model_name) or {}
+    local_path = meta.get("local_path")
+
+    # Local GGUF file registered via /pull (no HF repo id, path points at a file).
+    if _is_local_gguf_path(model_name) or (local_path and os.path.isfile(local_path)):
+        _delete_gguf_file(local_path or model_name)
+        return "Deleted local GGUF file."
+
+    # Repo id that resolves to a snapshot dir inside the configured cache root
+    # (registered local_path; works when HF_HOME is a WSL-style path like
+    # /mnt/e/models that does not exist natively on Windows). Delete the whole
+    # models--* repo dir (blobs included) when derivable, else just the snapshot.
+    if local_path and os.path.isdir(local_path):
+        if not any(_path_within(local_path, root) for root in _allowed_model_roots()):
+            raise HTTPException(status_code=400, detail="Snapshot path is outside the configured model directories.")
+        local_abs = os.path.normpath(os.path.abspath(local_path))
+        repo_root = os.path.dirname(local_abs)
+        if os.path.basename(os.path.dirname(repo_root)).startswith("models--") and os.path.isdir(repo_root):
+            shutil.rmtree(repo_root)
+        else:
+            shutil.rmtree(local_abs)
+        return "Deleted HF snapshot cache directory."
+
+    # Manifest-only entry: the snapshot dir was already removed but the models--*
+    # repo dir may still hold blobs/refs. Clean it up so /models stops rediscovering it.
+    if HF_REPO_ID_RE.match(model_name) and local_path:
+        candidate = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(local_path)), ".."))
+        if (os.path.basename(candidate).startswith("models--")
+                and any(_path_within(candidate, root) for root in _allowed_model_roots())
+                and os.path.isdir(candidate)):
+            shutil.rmtree(candidate)
+            return "Deleted HF snapshot cache directory."
+
+    if not HF_REPO_ID_RE.match(model_name):
+        raise HTTPException(status_code=400, detail="Model has no local files on this server's disk.")
+
+    # Derive the models--* cache directory from the configured cache root.
+    cache_root = os.path.normcase(os.path.normpath(os.path.abspath(
+        os.getenv("HF_HOME") or os.path.join(os.path.expanduser("~"), "ai-server-models"))))
+    repo_dir = os.path.join(cache_root, "hub", "models--" + model_name.replace("/", "--"))
+    if not any(_path_within(repo_dir, root) for root in _allowed_model_roots()):
+        raise HTTPException(status_code=400, detail="Refusing to delete a path outside the HF cache.")
+    if not os.path.isdir(repo_dir):
+        raise HTTPException(status_code=404, detail="No cached files found for this model.")
+    shutil.rmtree(repo_dir)
+    return "Deleted HF snapshot cache directory."
+
+
+@router.post(
+    "/models/delete",
+    summary="Delete local model files",
+    description=(
+        "Delete one or more local models from disk. Accepts `{\"models\": [\"name1\", \"name2\"]}`. "
+        "Evicts loaded models from the in-memory cache, removes HF snapshot cache directories "
+        "or local GGUF files, and unregisters the model. Returns per-model results."
+    ),
+    tags=["models"],
+    responses={
+        200: {"description": "Per-model delete results."},
+        400: {"description": "Missing 'models' field or invalid model name."},
+    },
+)
+async def delete_models(payload: Dict[str, Any]):
+    names = payload.get("models")
+    if isinstance(names, str):
+        names = [names]
+    if not names or not isinstance(names, list):
+        raise HTTPException(status_code=400, detail="Missing 'models' list")
+
+    results = []
+    for name in names:
+        entry: Dict[str, Any] = {"model": name, "deleted": False}
+        try:
+            # Evict from the in-memory cache first so no handle keeps files alive.
+            if name in state.model_cache:
+                state.model_cache.pop(name, None)
+            if state.current_model_name == name:
+                state.current_model = None
+                state.current_model_name = None
+            mcache.gpu_cleanup()
+
+            entry["detail"] = await asyncio.to_thread(_delete_model_files, name)
+            entry["deleted"] = True
+            state.model_meta.pop(name, None)
+            state.failed_loads.pop(name, None)
+            save_manifest()
+            config.log.info("Deleted model from disk: %s", name)
+        except HTTPException as e:
+            entry["detail"] = e.detail
+            config.log.warning("Delete model %s rejected: %s", name, e.detail)
+        except Exception as e:
+            entry["detail"] = str(e)
+            config.log.exception("Delete model %s failed", name)
+        results.append(entry)
+
+    return {"results": results}
 
 
 def _register_gguf(model_name: str) -> dict:
