@@ -236,6 +236,31 @@
     }
     .picker-repair-btn:hover { background: var(--danger); color: #fff; }
     .picker-repair-btn:disabled { opacity: 0.5; cursor: wait; }
+    .picker-info-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-height: 24px; padding: 0.1rem 0.45rem; border: 1px solid var(--border);
+      border-radius: 0.4rem; background: transparent; color: var(--text-muted);
+      font-size: 0.7rem; cursor: pointer;
+    }
+    .picker-info-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .picker-row.selected .picker-info-btn { color: rgba(255,255,255,0.85); border-color: rgba(255,255,255,0.5); }
+    .picker-row.selected .picker-info-btn:hover { color: #fff; border-color: #fff; }
+    .model-info-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem; margin-bottom: 0.9rem; }
+    .model-info-meta .stat { padding: 0.5rem 0.65rem; }
+    .model-info-meta .stat-label { font-size: 0.62rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+    .model-info-meta .stat-value { font-size: 0.85rem; font-weight: 600; word-break: break-word; }
+    .model-info-tags { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-bottom: 0.9rem; }
+    .model-info-card {
+      white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.78rem; line-height: 1.55;
+      background: var(--log-bg); border: 1px solid var(--border); border-radius: 0.6rem;
+      padding: 0.8rem; max-height: 40dvh; overflow-y: auto;
+    }
+    .empty-state {
+      display: flex; flex-direction: column; align-items: center; gap: 0.4rem;
+      padding: 1rem 0.75rem; text-align: center;
+      color: var(--text-muted); font-size: 0.78rem;
+    }
+    .empty-state .lucide { width: 20px; height: 20px; opacity: 0.7; }
     /* ---- hub catalogue picker ---- */
     .hub-catalogue {
       max-height: 260px; overflow-y: auto;
@@ -1278,6 +1303,24 @@
     </div>
   </dialog>
 
+  <dialog class="wizard-dialog" id="modelInfoModal" aria-labelledby="modelInfoTitle">
+    <div class="modal-dialog modal-dialog-scrollable">
+      <div class="modal-content" style="background:var(--bg-2); color:var(--text); border:1px solid var(--border);">
+        <div class="modal-header" style="border-color:var(--border);">
+          <h5 class="modal-title" id="modelInfoTitle"><i data-lucide="info" class="mr-2" aria-hidden="true"></i>Model details</h5>
+          <button type="button" class="sidebar-toggle-btn" data-close-model-info aria-label="Close"><i data-lucide="x" aria-hidden="true"></i></button>
+        </div>
+        <div class="modal-body" id="modelInfoBody">
+          <div class="text-sm" style="color:var(--text-muted)">Loading…</div>
+        </div>
+        <div class="modal-footer" style="border-color:var(--border);">
+          <a id="modelInfoHubLink" class="ui-button ui-button-sm" href="#" target="_blank" rel="noopener noreferrer">Open on Hugging Face</a>
+          <button type="button" class="ui-button ui-secondary ui-button-sm" data-close-model-info>Close</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <!-- Main -->
   <main class="main">
     <div class="chat-header">
@@ -1498,7 +1541,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
-  <script src="/static/app.js?v=53"></script>
+  <script src="/static/app.js?v=55"></script>
 </body>
 
 </html>

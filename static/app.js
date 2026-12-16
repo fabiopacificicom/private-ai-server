@@ -819,10 +819,8 @@ async function refreshNodes() {
     }
     const result = await response.json();
     if (!result.nodes.length) {
-      const empty = document.createElement('div');
-      empty.className = 'status-detail';
-      empty.textContent = 'No peers configured. Add local IP URLs in Settings.';
-      map.appendChild(empty);
+      map.replaceChildren();
+      map.appendChild(buildEmptyState('network', 'No peers configured. Add local IP URLs in Settings.'));
     }
     if (result.nodes.length) map.classList.add('has-peers');
     result.nodes.forEach((node) => {
@@ -1556,7 +1554,10 @@ async function refreshSceneEvaluations() {
     const openErrors = new Set(Array.from(results.querySelectorAll('.scene-evaluation-error[open]'),
       (detail) => detail.dataset.evaluationId));
     leaderboard.replaceChildren();
-    if (!data.leaderboard.length) leaderboard.textContent = 'No evaluated models yet.';
+    if (!data.leaderboard.length) {
+      leaderboard.replaceChildren();
+      leaderboard.appendChild(buildEmptyState('trophy', 'No evaluated models yet. Run a 3D evaluation to build the leaderboard.'));
+    }
     for (const entry of data.leaderboard) {
       const line = document.createElement('div');
       line.className = 'scene-rank';
@@ -1574,7 +1575,10 @@ async function refreshSceneEvaluations() {
     }
     leaderboard.scrollTop = leaderboardScroll;
     results.replaceChildren();
-    if (!data.evaluations.length) results.textContent = 'No results yet.';
+    if (!data.evaluations.length) {
+      results.replaceChildren();
+      results.appendChild(buildEmptyState('clipboard-list', 'No evaluation results yet.'));
+    }
     for (const item of data.evaluations) {
       const card = document.createElement('div');
       card.className = 'model-meta scene-evaluation';
@@ -2025,11 +2029,11 @@ function renderModelPicker() {
   const visible = modelCatalogueData.filter((m) => !filter ||
     (m.model || '').toLowerCase().includes(filter));
   if (!modelCatalogueData.length) {
-    list.innerHTML = '<div class="picker-empty">No local models found. Use “Pull model” to download one.</div>';
+    list.appendChild(buildEmptyState('box', 'No local models yet. Use “Pull model” to download one from the hub.'));
     return;
   }
   if (!visible.length) {
-    list.innerHTML = '<div class="picker-empty">No models match “' + escapeHtml(filter) + '”.</div>';
+    list.appendChild(buildEmptyState('search-x', 'No models match “' + filter + '”.'));
     return;
   }
   const groupOrder = ['chat', 'vision', 'imagegen', 'video', 'voice', 'embeddings', 'unknown'];
@@ -2078,9 +2082,19 @@ function buildModelRow(m) {
   }
   row.appendChild(name);
   row.appendChild(sub);
+  const actions = document.createElement('div');
+  actions.className = 'picker-actions';
+  const info = document.createElement('button');
+  info.type = 'button';
+  info.className = 'picker-info-btn';
+  info.textContent = 'Info';
+  info.title = 'Show model card and details from the Hugging Face hub';
+  info.addEventListener('click', (event) => {
+    event.stopPropagation();
+    openModelInfo(m.model);
+  });
+  actions.appendChild(info);
   if (m.integrity === 'broken') {
-    const actions = document.createElement('div');
-    actions.className = 'picker-actions';
     const repair = document.createElement('button');
     repair.type = 'button';
     repair.className = 'picker-repair-btn';
@@ -2091,10 +2105,86 @@ function buildModelRow(m) {
       repairModel(m.model, repair);
     });
     actions.appendChild(repair);
-    row.appendChild(actions);
   }
+  row.appendChild(actions);
   row.addEventListener('click', () => selectModelByName(m.model));
   return row;
+}
+
+function buildEmptyState(iconName, text) {
+  const box = document.createElement('div');
+  box.className = 'empty-state';
+  const icon = document.createElement('i');
+  icon.setAttribute('data-lucide', iconName);
+  icon.setAttribute('aria-hidden', 'true');
+  const label = document.createElement('span');
+  label.textContent = text;
+  box.append(icon, label);
+  renderIcons();
+  return box;
+}
+
+const HF_REPO_ID_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+function openModelInfo(modelName) {
+  const modal = document.getElementById('modelInfoModal');
+  const body = document.getElementById('modelInfoBody');
+  const link = document.getElementById('modelInfoHubLink');
+  document.getElementById('modelInfoTitle').lastChild.textContent = modelName;
+  const isRepo = HF_REPO_ID_RE.test(modelName);
+  if (isRepo) {
+    link.href = 'https://huggingface.co/' + modelName;
+    link.hidden = false;
+  } else {
+    link.hidden = true;
+  }
+  if (!isRepo) {
+    body.innerHTML = '<div class="picker-empty">This model is a local file or path, so there is no Hugging Face hub page for it.</div>';
+    modal.showModal();
+    return;
+  }
+  body.innerHTML = '<div class="text-sm" style="color:var(--text-muted)">Loading model card…</div>';
+  modal.showModal();
+  fetch('/hub/model/' + encodeURIComponent(modelName))
+    .then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || 'HTTP ' + res.status);
+      renderModelInfo(body, data, modelName);
+    })
+    .catch((err) => {
+      body.innerHTML = '<div class="picker-empty">Could not load model card: ' + escapeHtml(err.message) + '</div>';
+    });
+}
+
+function renderModelInfo(body, info, modelName) {
+  const local = modelCatalogueData.find((m) => m.model === modelName);
+  const stats = [
+    ['Author', info.author || '—'],
+    ['License', info.license || '—'],
+    ['Downloads', info.downloads != null ? Number(info.downloads).toLocaleString() : '—'],
+    ['Likes', info.likes != null ? Number(info.likes).toLocaleString() : '—'],
+    ['Last modified', info.last_modified ? String(info.last_modified).slice(0, 10) : '—'],
+    ['Local size', local && local.size ? fmtBytes(local.size) : '—'],
+  ];
+  let html = '<div class="model-info-meta">';
+  for (const [label, value] of stats) {
+    html += '<div class="stat"><div class="stat-label">' + escapeHtml(label) +
+      '</div><div class="stat-value">' + escapeHtml(String(value)) + '</div></div>';
+  }
+  html += '</div>';
+  const tags = (info.tags || []).filter((t) =>
+    !t.startsWith('region:') && !t.startsWith('arxiv:') && t !== 'transformers');
+  if (tags.length) {
+    html += '<div class="model-info-tags">' +
+      tags.slice(0, 12).map((t) => '<span class="picker-badge">' + escapeHtml(t) + '</span>').join('') +
+      '</div>';
+  }
+  if (info.card) {
+    html += '<div class="model-info-card">' + escapeHtml(info.card) + '</div>';
+  } else {
+    html += '<div class="picker-empty">No model card (README.md) found on the hub for this repo.</div>';
+  }
+  body.innerHTML = html;
 }
 
 async function repairModel(model, button) {
@@ -2196,7 +2286,8 @@ async function searchHub() {
     const data = await res.json();
     hubResults = data.models || [];
     if (!hubResults.length) {
-      container.innerHTML = '<div class="picker-empty">No models found.</div>';
+      container.replaceChildren();
+      container.appendChild(buildEmptyState('search-x', 'No models found for this search.'));
       return;
     }
     renderHubCatalogue();
@@ -2373,7 +2464,10 @@ async function refreshPullJobs() {
       history.append(summary, historyList);
       container.appendChild(history);
     }
-    if (!details.length) container.textContent = 'No recent pulls.';
+    if (!details.length) {
+      container.replaceChildren();
+      container.appendChild(buildEmptyState('download', 'No recent pulls.'));
+    }
     for (const list of container.querySelectorAll('.pull-jobs-list')) {
       list.scrollTop = scrollPositions.get(list.dataset.kind) || 0;
     }
@@ -2499,6 +2593,9 @@ function init() {
   });
   document.querySelectorAll('[data-close-wizard]').forEach((button) => {
     button.addEventListener('click', () => document.getElementById('setupWizardModal').close());
+  });
+  document.querySelectorAll('[data-close-model-info]').forEach((button) => {
+    button.addEventListener('click', () => document.getElementById('modelInfoModal').close());
   });
   els.stop.addEventListener('click', () => {
     if (abortController) abortController.abort();

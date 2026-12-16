@@ -400,6 +400,53 @@ async def hub_search(q: str = "", limit: int = 20):
         raise HTTPException(status_code=502, detail=f"Hub search failed: {e}")
 
 
+@router.get(
+    "/hub/model/{repo_id:path}",
+    summary="Fetch model card details from HuggingFace Hub",
+    description=(
+        "Returns metadata and the README model card for a HuggingFace repo id. "
+        "Used by the web UI model info dialog."
+    ),
+    tags=["models"],
+)
+async def hub_model_info(repo_id: str):
+    if not config.hf_hub_available or config.model_info is None:
+        raise HTTPException(status_code=500, detail="huggingface_hub not available.")
+    try:
+        info = await asyncio.to_thread(config.model_info, repo_id)
+    except Exception as e:
+        config.log.exception("Hub model info failed for %r", repo_id)
+        raise HTTPException(status_code=502, detail=f"Hub model info failed: {e}")
+
+    def _iso(value: Any) -> Optional[str]:
+        return value.isoformat() if hasattr(value, "isoformat") else value
+
+    card = None
+    try:
+        readme_path = await asyncio.to_thread(
+            config.hf_hub_download, repo_id=repo_id, filename="README.md"
+        )
+        with open(readme_path, "r", encoding="utf-8", errors="replace") as fh:
+            card = fh.read(200_000)
+    except Exception:
+        config.log.debug("No README.md model card for %r", repo_id)
+
+    return {
+        "id": info.modelId,
+        "author": getattr(info, "author", None),
+        "license": getattr(info, "license", None),
+        "pipeline_tag": getattr(info, "pipeline_tag", None),
+        "downloads": getattr(info, "downloads", None),
+        "likes": getattr(info, "likes", None),
+        "tags": getattr(info, "tags", None) or [],
+        "last_modified": _iso(getattr(info, "last_modified", None)),
+        "gated": getattr(info, "gated", None),
+        "private": getattr(info, "private", None),
+        "modality": classify_modality(info.modelId),
+        "card": card,
+    }
+
+
 @router.post(
     "/models/repair",
     summary="Repair a broken local model snapshot",
