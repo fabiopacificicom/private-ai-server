@@ -178,6 +178,107 @@
       padding: 0.6rem;
       margin-top: 0.25rem;
     }
+    /* ---- custom model catalogue picker ---- */
+    .model-picker {
+      margin-top: 0.3rem;
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .model-picker .picker-filter {
+      display: flex; gap: 0.3rem; padding: 0.35rem;
+      border-bottom: 1px solid var(--border); background: var(--bg-2);
+    }
+    .model-picker .picker-filter input { flex: 1; min-width: 0; }
+    .model-picker .picker-list {
+      max-height: 240px; overflow-y: auto;
+    }
+    .model-picker .picker-empty {
+      padding: 0.6rem; font-size: 0.72rem; color: var(--text-muted); text-align: center;
+    }
+    .picker-group-label {
+      position: sticky; top: 0; z-index: 1;
+      padding: 0.25rem 0.6rem; font-size: 0.62rem; letter-spacing: 0.06em;
+      text-transform: uppercase; color: var(--text-muted);
+      background: var(--bg-2); border-bottom: 1px solid var(--border);
+    }
+    .picker-row {
+      display: block; width: 100%; text-align: left;
+      padding: 0.4rem 0.6rem; cursor: pointer;
+      border: none; border-bottom: 1px solid var(--border);
+      background: transparent; color: var(--text);
+      font-size: 0.72rem; line-height: 1.35;
+    }
+    .picker-row:last-child { border-bottom: none; }
+    .picker-row:hover { background: var(--bg-3); }
+    .picker-row.selected { background: var(--accent); color: #fff; }
+    .picker-row.selected .picker-sub,
+    .picker-row.selected .picker-badge { color: rgba(255,255,255,0.85); }
+    .picker-row .picker-name { font-weight: 600; word-break: break-all; }
+    .picker-row .picker-sub {
+      display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;
+      color: var(--text-muted); font-size: 0.65rem; margin-top: 0.15rem;
+    }
+    .picker-badge {
+      display: inline-block; padding: 0 0.35rem; border-radius: 0.3rem;
+      background: var(--bg-3); color: var(--text-muted);
+      font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.04em;
+    }
+    .picker-badge.badge-broken { background: var(--danger); color: #fff; }
+    .picker-badge.badge-loaded { background: var(--success); color: #fff; }
+    .picker-badge.badge-gated { background: #f0c64f; color: #1c2028; }
+    .picker-row .picker-actions { margin-top: 0.25rem; display: flex; gap: 0.3rem; }
+    .picker-repair-btn {
+      font-size: 0.62rem; padding: 0.1rem 0.45rem; cursor: pointer;
+      border: 1px solid var(--danger); border-radius: 0.3rem;
+      background: transparent; color: var(--danger);
+    }
+    .picker-repair-btn:hover { background: var(--danger); color: #fff; }
+    .picker-repair-btn:disabled { opacity: 0.5; cursor: wait; }
+    /* ---- hub catalogue picker ---- */
+    .hub-catalogue {
+      max-height: 260px; overflow-y: auto;
+      border: 1px solid var(--border); border-radius: 0.4rem;
+      background: var(--bg); margin-top: 0.4rem;
+    }
+    .hub-catalogue .picker-row .picker-sub { gap: 0.5rem; }
+    /* ---- context inspector ---- */
+    .context-panel { margin-top: 0.6rem; }
+    .context-panel summary {
+      cursor: pointer; font-size: 0.75rem; color: var(--text-muted);
+      display: flex; align-items: center; gap: 0.35rem;
+    }
+    .context-panel summary:hover { color: var(--text); }
+    .context-summary-bar {
+      display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;
+      margin: 0.4rem 0; font-size: 0.68rem; color: var(--text-muted);
+    }
+    .context-messages {
+      max-height: 220px; overflow-y: auto;
+      border: 1px solid var(--border); border-radius: 0.4rem; background: var(--bg);
+    }
+    .context-msg {
+      padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--border);
+      font-size: 0.7rem;
+    }
+    .context-msg:last-child { border-bottom: none; }
+    .context-msg .context-role {
+      display: inline-block; margin-right: 0.35rem; padding: 0 0.35rem;
+      border-radius: 0.3rem; font-size: 0.6rem; text-transform: uppercase;
+      background: var(--bg-3); color: var(--text-muted);
+    }
+    .context-msg .context-role.role-system { background: var(--accent-2); color: #fff; }
+    .context-msg .context-role.role-user { background: var(--accent); color: #fff; }
+    .context-msg .context-role.role-assistant { background: var(--success); color: #fff; }
+    .context-msg .context-chars { color: var(--text-muted); font-size: 0.6rem; float: right; }
+    .context-msg .context-text {
+      white-space: pre-wrap; word-break: break-word; color: var(--text);
+      max-height: 4.5rem; overflow: hidden; margin-top: 0.15rem;
+    }
+    .context-json {
+      margin-top: 0.4rem; display: flex; gap: 0.3rem; align-items: center;
+    }
     .hub-results {
       max-height: 180px;
       overflow-y: auto;
@@ -891,9 +992,15 @@
     <div id="leftWidgetGrid" class="widget-grid" role="group" aria-label="Workspace widgets">
     <div class="dashboard-widget" data-widget="model" data-title="Active model"><div class="section">
       <label for="model">ACTIVE MODEL</label>
-      <select id="model" class="ui-select ui-select-sm">
+      <select id="model" class="ui-select ui-select-sm" hidden>
         <option value="">Select a model</option>
       </select>
+      <div id="modelPicker" class="model-picker" aria-label="Model catalogue">
+        <div class="picker-filter">
+          <input id="modelPickerFilter" class="ui-input ui-input-sm" type="search" placeholder="Filter models…" autocomplete="off">
+        </div>
+        <div id="modelPickerList" class="picker-list" role="listbox" aria-label="Available models"></div>
+      </div>
       <details id="modelDetails" class="model-details" hidden>
         <summary>Model details</summary>
         <div id="modelMeta" class="model-meta"></div>
@@ -908,8 +1015,21 @@
           <input id="generationMaxTokens" class="ui-input ui-input-sm" type="number" min="1" step="1" placeholder="Server default">
           <label for="generationTemperature" style="display:block; margin-top:.6rem">Temperature</label>
           <input id="generationTemperature" class="ui-input ui-input-sm" type="number" min="0" max="2" step="any" placeholder="Server default (0.7)">
+          <label for="systemPrompt" style="display:block; margin-top:.6rem">System prompt</label>
+          <textarea id="systemPrompt" class="ui-input ui-input-sm" rows="3" placeholder="You are a helpful assistant.">You are a helpful assistant.</textarea>
           <div class="text-sm" style="color:var(--text-muted); margin-top:.5rem">Saved in this browser. Applies to chat and 3D scene requests. Blank uses server defaults; 3D uses remaining model context.</div>
           <div id="generationOptionsError" role="status" style="color:var(--danger); font-size:.75rem"></div>
+          <details id="contextPanel" class="context-panel">
+            <summary><i data-lucide="list-tree" aria-hidden="true"></i>Request context (<span id="contextCount">0</span> messages)</summary>
+            <div class="context-summary-bar">
+              <span id="contextChars"></span>
+              <span class="picker-badge" id="contextModelBadge"></span>
+            </div>
+            <div id="contextMessages" class="context-messages"></div>
+            <div class="context-json">
+              <button id="contextCopyBtn" class="ui-button ui-outline ui-button-sm" type="button"><i data-lucide="copy" aria-hidden="true"></i>Copy JSON</button>
+            </div>
+          </details>
         </div>
       </details>
     </div>
@@ -934,6 +1054,7 @@
       <select id="hubSelect" class="ui-select ui-select-sm mt-2" style="display:none;">
         <option value="">Select a model to pull…</option>
       </select>
+      <div id="hubCatalogue" class="hub-catalogue" hidden aria-label="Hub search results"></div>
       <div class="flex gap-2 mt-2">
         <button id="pullBtn" class="ui-button ui-outline-primary ui-button-sm flex-1"><i data-lucide="download" class="mr-1" aria-hidden="true"></i>Pull selected</button>
       </div>
@@ -1184,7 +1305,7 @@
     integrity="sha384-uTYyvsSSUZeaPhb5RbKlQa0zY/WpX/QHfvg2mczXyBQOpkWPEDy9lczyp+w7SKXu"
     crossorigin="anonymous" referrerpolicy="no-referrer"></script>
   <script type="importmap">{"imports":{"three":"/static/vendor/three/build/three.module.js","three/addons/":"/static/vendor/three/examples/jsm/"}}</script>
-  <script src="/static/app.js?v=51"></script>
+  <script src="/static/app.js?v=52"></script>
 </body>
 
 </html>

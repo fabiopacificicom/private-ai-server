@@ -187,6 +187,7 @@ async def ollama_tags():
             "modality": m.get("modality", "unknown"),
             "3d_capable": m.get("3d_capable"),
             "3d_score": m.get("3d_score"),
+            "integrity": m.get("integrity", "ok"),
             "digest": "sha256:" + str(abs(hash(m["model"]))),
             "details": {
                 "format": "gguf" if (m.get("backend") == "gguf_llama_cpp") else "safetensors",

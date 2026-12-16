@@ -1,5 +1,6 @@
 import asyncio
 import os
+import shutil
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -38,6 +39,34 @@ def get_model_scan_dirs(base_path: str) -> List[str]:
     except Exception:
         pass
     return candidates
+
+
+def _snapshot_is_broken(snapshot_path: str) -> bool:
+    """True when a snapshot dir contains files but none is readable (broken symlinks).
+
+    HF caches created under WSL can leave Windows-side snapshots as 0-byte
+    reparse points that cannot be followed, so every file reads as empty and
+    transformers fails with "Unrecognized model". Detect that state so the UI
+    can flag the model and offer a repair.
+    """
+    if not os.path.isdir(snapshot_path):
+        return False
+    files = 0
+    readable = 0
+    try:
+        for root, dirs, fnames in os.walk(snapshot_path):
+            dirs[:] = [d for d in dirs if d.lower() != ".locks"]
+            for fname in fnames:
+                fpath = os.path.join(root, fname)
+                files += 1
+                try:
+                    if os.path.getsize(fpath) > 0:
+                        readable += 1
+                except OSError:
+                    pass
+    except OSError:
+        return False
+    return files > 0 and readable == 0
 
 
 def _resolve_snapshot_path(cache_root: str) -> Optional[str]:
@@ -161,6 +190,7 @@ async def list_models():
             "local_path": meta.get("local_path"),
             "load_duration": meta.get("load_duration_ns"),
             "modality": classify_modality(name),
+            "integrity": "broken" if meta.get("local_path") and _snapshot_is_broken(meta["local_path"]) else "ok",
         })
 
     try:
@@ -189,10 +219,12 @@ async def list_models():
                                 size += os.path.getsize(os.path.join(r2, f2))
                             except Exception:
                                 pass
+                    broken = _snapshot_is_broken(snapshot_path)
                     models.append({
                         "model": repo_id, "description": None, "loaded": False,
                         "backend": None, "size_bytes": size, "local_path": snapshot_path,
                         "load_duration": None, "modality": classify_modality(repo_id),
+                        "integrity": "broken" if broken else "ok",
                     })
                     seen_repos.add(repo_id)
 
@@ -353,6 +385,11 @@ async def hub_search(q: str = "", limit: int = 20):
                 "pipeline_tag": getattr(m, "pipeline_tag", None),
                 "downloads": getattr(m, "downloads", None),
                 "likes": getattr(m, "likes", None),
+                "tags": getattr(m, "tags", None),
+                "author": getattr(m, "author", None),
+                "last_modified": getattr(m, "last_modified", None).isoformat()
+                if getattr(m, "last_modified", None) else None,
+                "gated": getattr(m, "gated", None),
                 "modality": classify_modality(m.modelId),
             }
             for m in models
@@ -361,6 +398,69 @@ async def hub_search(q: str = "", limit: int = 20):
     except Exception as e:
         config.log.exception("Hub search failed for %r", q)
         raise HTTPException(status_code=502, detail=f"Hub search failed: {e}")
+
+
+@router.post(
+    "/models/repair",
+    summary="Repair a broken local model snapshot",
+    description=(
+        "Re-materialise a broken HF snapshot (0-byte reparse points from a WSL-side pull) "
+        "by deleting the snapshot directory and re-running snapshot_download. The weight "
+        "blobs already exist in the cache, so this only re-links/copies files."
+    ),
+    tags=["models"],
+)
+async def repair_model(payload: Dict[str, Any]):
+    model_name = payload.get("model")
+    if not model_name:
+        raise HTTPException(status_code=400, detail="Missing 'model'")
+    meta = state.model_meta.get(model_name) or {}
+    local_path = meta.get("local_path")
+    if not local_path or not _snapshot_is_broken(local_path):
+        raise HTTPException(status_code=400, detail=f"Model '{model_name}' does not appear broken.")
+    if not config.hf_hub_available or config.snapshot_download is None:
+        raise HTTPException(status_code=500, detail="huggingface_hub not available.")
+
+    job_id = str(uuid.uuid4())
+    get_job_db().create_job({
+        "id": job_id, "model": model_name, "quantize": "repair", "init": False,
+        "status": "queued", "created_at": datetime.utcnow().isoformat() + "Z",
+        "started_at": None, "finished_at": None, "error": None,
+        "local_path": None, "size_bytes": None, "preferred_quantized": None,
+    })
+    asyncio.create_task(_repair_snapshot(job_id, model_name))
+    return {"status": "accepted", "job_id": job_id}
+
+
+async def _repair_snapshot(job_id: str, model_name: str) -> None:
+    """Delete the broken snapshot dir and re-download the repo (blobs are cached)."""
+    db = get_job_db()
+    db.update_job(job_id, {"status": "running", "started_at": datetime.utcnow().isoformat() + "Z"})
+    try:
+        meta = state.model_meta.get(model_name) or {}
+        local_path = meta.get("local_path")
+        if local_path and os.path.isdir(local_path):
+            await asyncio.to_thread(shutil.rmtree, local_path, True)
+        config.log.info("Repair: removed broken snapshot for %s", model_name)
+        await config.download_semaphore.acquire()
+        try:
+            new_path = await asyncio.to_thread(config.snapshot_download, repo_id=model_name)
+        finally:
+            config.download_semaphore.release()
+        state.model_meta[model_name] = {**meta, "local_path": new_path}
+        save_manifest()
+        db.update_job(job_id, {
+            "status": "succeeded", "local_path": new_path,
+            "finished_at": datetime.utcnow().isoformat() + "Z",
+        })
+        config.log.info("Repair succeeded: %s (job=%s)", model_name, job_id)
+    except Exception as e:
+        import traceback
+        db.update_job(job_id, {
+            "status": "failed", "error": str(e), "traceback": traceback.format_exc(),
+            "finished_at": datetime.utcnow().isoformat() + "Z",
+        })
+        config.log.exception("Repair failed: %s (job=%s)", model_name, job_id)
 
 
 def _register_gguf(model_name: str) -> dict:

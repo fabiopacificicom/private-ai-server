@@ -845,6 +845,7 @@ async function refreshModels() {
 
     const prev = els.model.value;
     els.model.innerHTML = '<option value="">Select a model</option>';
+    modelCatalogueData = models;
 
     // Group models by modality
     const groups = {
@@ -902,6 +903,9 @@ async function refreshModels() {
     });
 
     if (prev) els.model.value = prev;
+    modelPickerSelected = els.model.value || '';
+    renderModelPicker();
+    renderContextPanel();
     els.modelCount.textContent = models.length;
 
     renderHealth(health);
@@ -1186,11 +1190,13 @@ function generationOptions() {
 function setupGenerationOptions() {
   const maxTokens = document.getElementById('generationMaxTokens');
   const temperature = document.getElementById('generationTemperature');
+  const systemPrompt = document.getElementById('systemPrompt');
   const error = document.getElementById('generationOptionsError');
   try {
     const saved = JSON.parse(localStorage.getItem(generationOptionsKey) || '{}');
     if (typeof saved.maxTokens === 'string') maxTokens.value = saved.maxTokens;
     if (typeof saved.temperature === 'string') temperature.value = saved.temperature;
+    if (typeof saved.systemPrompt === 'string') systemPrompt.value = saved.systemPrompt;
   } catch (exc) { console.warn('Could not restore generation controls:', exc); }
   function save() {
     try {
@@ -1198,6 +1204,7 @@ function setupGenerationOptions() {
       error.textContent = '';
       localStorage.setItem(generationOptionsKey, JSON.stringify({
         maxTokens: maxTokens.value, temperature: temperature.value,
+        systemPrompt: systemPrompt.value,
       }));
     } catch (exc) {
       error.textContent = exc.message;
@@ -1206,6 +1213,63 @@ function setupGenerationOptions() {
   }
   maxTokens.addEventListener('input', save);
   temperature.addEventListener('input', save);
+  systemPrompt.addEventListener('input', () => { save(); renderContextPanel(); });
+}
+
+function systemPromptValue() {
+  const el = document.getElementById('systemPrompt');
+  const text = el ? el.value.trim() : '';
+  return text || 'You are a helpful assistant.';
+}
+
+function renderContextPanel() {
+  const container = document.getElementById('contextMessages');
+  if (!container) return;
+  const messages = [
+    { role: 'system', content: systemPromptValue() },
+    ...conversation,
+  ];
+  const totalChars = messages.reduce((sum, m) => sum + m.content.length, 0);
+  document.getElementById('contextCount').textContent = String(messages.length);
+  document.getElementById('contextChars').textContent =
+    messages.length + ' messages · ~' + totalChars.toLocaleString() + ' chars';
+  document.getElementById('contextModelBadge').textContent = els.model.value || 'no model';
+  container.replaceChildren();
+  messages.forEach((m) => {
+    const item = document.createElement('div');
+    item.className = 'context-msg';
+    const role = document.createElement('span');
+    role.className = 'context-role role-' + m.role;
+    role.textContent = m.role;
+    const chars = document.createElement('span');
+    chars.className = 'context-chars';
+    chars.textContent = m.content.length + ' chars';
+    const text = document.createElement('div');
+    text.className = 'context-text';
+    text.textContent = m.content;
+    item.appendChild(role);
+    item.appendChild(chars);
+    item.appendChild(text);
+    container.appendChild(item);
+  });
+}
+
+async function copyContextJson() {
+  const payload = {
+    model: els.model.value || null,
+    messages: [
+      { role: 'system', content: systemPromptValue() },
+      ...conversation,
+    ],
+  };
+  const button = document.getElementById('contextCopyBtn');
+  try {
+    await navigator.clipboard.writeText(JSON.stringify(payload, null, 2));
+    button.textContent = 'Copied!';
+  } catch (exc) {
+    button.textContent = 'Copy failed';
+  }
+  setTimeout(() => { button.textContent = 'Copy JSON'; }, 1500);
 }
 
 function buildPayload(options, route = null) {
@@ -1218,7 +1282,7 @@ function buildPayload(options, route = null) {
     ...(scene ? { scene_3d: true } : {}),
     ...(Object.keys(options).length ? { options } : {}),
     messages: [
-      { role: 'system', content: 'You are a helpful assistant.' },
+      { role: 'system', content: systemPromptValue() },
       ...conversation,
     ],
   };
@@ -1242,6 +1306,7 @@ async function sendChat(route = null) {
   }
   const userMessage = { role: 'user', content: text };
   conversation.push(userMessage);
+  renderContextPanel();
   addMessage('user', text);
   els.message.value = '';
   addWritingIndicator();
@@ -1315,6 +1380,7 @@ async function sendChat(route = null) {
         addCopyButton(assistantBubble, fullText);
       }
       conversation.push({ role: 'assistant', content: fullText });
+      renderContextPanel();
       setGenStats(startedAt, evalCount, evalDurationNs);
     } else {
       // Non-streaming
@@ -1341,6 +1407,7 @@ async function sendChat(route = null) {
         await add3DMessage(threeViewerModule.assetToBlob(asset), 'Generated 3D scene');
       }
       conversation.push({ role: 'assistant', content: fullText });
+      renderContextPanel();
       setGenStats(startedAt, evalCount, evalDurationNs);
     }
   } catch (err) {
@@ -1902,35 +1969,211 @@ async function routePai() {
 }
 
 // ------------------------------------------------------------------
+// Custom catalogue pickers (active model + hub search)
+// ------------------------------------------------------------------
+const MODALITY_LABELS = {
+  chat: 'Chat', vision: 'Vision', imagegen: 'Image', video: 'Video',
+  voice: 'Voice', embeddings: 'Embed', unknown: 'Other',
+};
+
+let modelCatalogueData = [];   // latest /api/tags models
+let modelPickerSelected = '';  // currently selected model name
+let hubResults = [];           // latest /hub/search results
+let hubSelected = '';          // currently selected hub repo id
+
+function selectModelByName(name) {
+  modelPickerSelected = name;
+  els.model.value = name;
+  els.model.dispatchEvent(new Event('change'));
+  renderModelPicker();
+  renderContextPanel();
+}
+
+function renderModelPicker() {
+  const list = document.getElementById('modelPickerList');
+  const filter = (document.getElementById('modelPickerFilter').value || '').trim().toLowerCase();
+  list.replaceChildren();
+  const visible = modelCatalogueData.filter((m) => !filter ||
+    (m.model || '').toLowerCase().includes(filter));
+  if (!modelCatalogueData.length) {
+    list.innerHTML = '<div class="picker-empty">No local models found. Use “Pull model” to download one.</div>';
+    return;
+  }
+  if (!visible.length) {
+    list.innerHTML = '<div class="picker-empty">No models match “' + escapeHtml(filter) + '”.</div>';
+    return;
+  }
+  const groupOrder = ['chat', 'vision', 'imagegen', 'video', 'voice', 'embeddings', 'unknown'];
+  groupOrder.forEach((mod) => {
+    const rows = visible.filter((m) => (m.modality || 'unknown') === mod);
+    if (!rows.length) return;
+    const label = document.createElement('div');
+    label.className = 'picker-group-label';
+    label.textContent = MODALITY_LABELS[mod] || mod;
+    list.appendChild(label);
+    rows.forEach((m) => list.appendChild(buildModelRow(m)));
+  });
+}
+
+function buildModelRow(m) {
+  const row = document.createElement('button');
+  row.type = 'button';
+  row.className = 'picker-row' + (m.model === modelPickerSelected ? ' selected' : '');
+  row.setAttribute('role', 'option');
+  row.setAttribute('aria-selected', String(m.model === modelPickerSelected));
+  const name = document.createElement('div');
+  name.className = 'picker-name';
+  name.textContent = m.model;
+  const sub = document.createElement('div');
+  sub.className = 'picker-sub';
+  const modBadge = document.createElement('span');
+  modBadge.className = 'picker-badge';
+  modBadge.textContent = MODALITY_LABELS[m.modality] || m.modality || 'Other';
+  sub.appendChild(modBadge);
+  if (m['3d_score'] != null) {
+    const score = document.createElement('span');
+    score.textContent = '3D ' + m['3d_score'] + '/10';
+    sub.appendChild(score);
+  }
+  if (m.size) {
+    const size = document.createElement('span');
+    size.textContent = fmtBytes(m.size);
+    sub.appendChild(size);
+  }
+  if (m.integrity === 'broken') {
+    const broken = document.createElement('span');
+    broken.className = 'picker-badge badge-broken';
+    broken.textContent = 'broken';
+    broken.title = 'Snapshot files are unreadable (broken symlinks from a WSL-side pull). Repair to re-download.';
+    sub.appendChild(broken);
+  }
+  row.appendChild(name);
+  row.appendChild(sub);
+  if (m.integrity === 'broken') {
+    const actions = document.createElement('div');
+    actions.className = 'picker-actions';
+    const repair = document.createElement('button');
+    repair.type = 'button';
+    repair.className = 'picker-repair-btn';
+    repair.textContent = 'Repair snapshot';
+    repair.title = 'Re-download the broken snapshot (cached blobs are reused)';
+    repair.addEventListener('click', (event) => {
+      event.stopPropagation();
+      repairModel(m.model, repair);
+    });
+    actions.appendChild(repair);
+    row.appendChild(actions);
+  }
+  row.addEventListener('click', () => selectModelByName(m.model));
+  return row;
+}
+
+async function repairModel(model, button) {
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch('/models/repair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || 'HTTP ' + res.status);
+    setPullStatus('Repair started for ' + model + '.');
+    await refreshPullJobs();
+  } catch (err) {
+    setPullStatus('❌ Repair failed: ' + err.message, true);
+    if (button) button.disabled = false;
+  }
+}
+
+function renderHubCatalogue() {
+  const container = document.getElementById('hubCatalogue');
+  container.replaceChildren();
+  if (!hubResults.length) { container.hidden = true; return; }
+  container.hidden = false;
+  hubResults.forEach((m) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'picker-row' + (m.id === hubSelected ? ' selected' : '');
+    row.setAttribute('role', 'option');
+    row.setAttribute('aria-selected', String(m.id === hubSelected));
+    const name = document.createElement('div');
+    name.className = 'picker-name';
+    name.textContent = m.id;
+    const sub = document.createElement('div');
+    sub.className = 'picker-sub';
+    const modBadge = document.createElement('span');
+    modBadge.className = 'picker-badge';
+    modBadge.textContent = MODALITY_LABELS[m.modality] || m.pipeline_tag || 'model';
+    sub.appendChild(modBadge);
+    if (m.author) {
+      const author = document.createElement('span');
+      author.textContent = m.author;
+      sub.appendChild(author);
+    }
+    if (m.downloads != null) {
+      const dl = document.createElement('span');
+      dl.textContent = (m.downloads / 1000).toFixed(1) + 'k downloads';
+      sub.appendChild(dl);
+    }
+    if (m.likes != null) {
+      const likes = document.createElement('span');
+      likes.textContent = '♥ ' + m.likes;
+      sub.appendChild(likes);
+    }
+    if (m.last_modified) {
+      const mod = document.createElement('span');
+      mod.textContent = 'updated ' + m.last_modified.slice(0, 10);
+      sub.appendChild(mod);
+    }
+    if (m.gated) {
+      const gated = document.createElement('span');
+      gated.className = 'picker-badge badge-gated';
+      gated.textContent = 'gated';
+      sub.appendChild(gated);
+    }
+    row.appendChild(name);
+    row.appendChild(sub);
+    row.addEventListener('click', () => {
+      hubSelected = m.id;
+      const select = document.getElementById('hubSelect');
+      if (!Array.from(select.options).some((o) => o.value === m.id)) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.id;
+        select.appendChild(opt);
+      }
+      select.value = m.id;
+      renderHubCatalogue();
+    });
+    container.appendChild(row);
+  });
+}
+
+// ------------------------------------------------------------------
 // Pull model (searchable Hub select + progress)
 // ------------------------------------------------------------------
 async function searchHub() {
   const q = document.getElementById('pullSearch').value.trim();
-  const select = document.getElementById('hubSelect');
-  if (!q) { select.style.display = 'none'; return; }
-  // Show loading option
-  select.innerHTML = '<option value="">Searching…</option>';
-  select.style.display = 'block';
+  const container = document.getElementById('hubCatalogue');
+  hubSelected = '';
+  document.getElementById('hubSelect').value = '';
+  if (!q) { container.hidden = true; container.replaceChildren(); return; }
+  container.hidden = false;
+  container.innerHTML = '<div class="picker-empty">Searching…</div>';
   try {
     const res = await fetch('/hub/search?q=' + encodeURIComponent(q) + '&limit=25');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    const models = data.models || [];
-    select.innerHTML = '<option value="">Select a model to pull…</option>';
-    if (models.length === 0) {
-      select.innerHTML = '<option value="">No models found.</option>';
+    hubResults = data.models || [];
+    if (!hubResults.length) {
+      container.innerHTML = '<div class="picker-empty">No models found.</div>';
       return;
     }
-    models.forEach((m) => {
-      const opt = document.createElement('option');
-      opt.value = m.id;
-      const tag = m.modality || m.pipeline_tag || '';
-      const dl = m.downloads != null ? ' · ' + (m.downloads / 1000).toFixed(0) + 'k' : '';
-      opt.textContent = m.id + (tag ? ' (' + tag + ')' : '') + dl;
-      select.appendChild(opt);
-    });
+    renderHubCatalogue();
   } catch (err) {
-    select.innerHTML = '<option value="">Error: ' + escapeHtml(err.message) + '</option>';
+    hubResults = [];
+    container.innerHTML = '<div class="picker-empty">Error: ' + escapeHtml(err.message) + '</div>';
   }
 }
 
@@ -1968,7 +2211,7 @@ async function startPull(model, quantize = 'auto', init = false) {
 }
 
 async function pullModel() {
-  const model = document.getElementById('hubSelect').value.trim();
+  const model = (hubSelected || document.getElementById('hubSelect').value).trim();
   if (!model) {
     setPullStatus('Search the Hub and select a model to pull.', true);
     return;
@@ -2209,6 +2452,7 @@ function init() {
     els.messages.innerHTML = '';
     updateWelcome();
     conversation = [];
+    renderContextPanel();
     els.tokens.textContent = '—';
     els.tokPerSec.textContent = '—';
     els.genTime.textContent = '—';
@@ -2230,7 +2474,9 @@ function init() {
   els.stop.addEventListener('click', () => {
     if (abortController) abortController.abort();
   });
-  els.model.addEventListener('change', updateModelMeta);
+  els.model.addEventListener('change', () => { updateModelMeta(); renderContextPanel(); });
+  document.getElementById('modelPickerFilter').addEventListener('input', renderModelPicker);
+  document.getElementById('contextCopyBtn').addEventListener('click', copyContextJson);
 
   refreshModels();
   refreshPullJobs();
