@@ -258,7 +258,27 @@ Implementation → SERVER-REVIEW.md → ROADMAP.md updates
 - Single-command release packaging
 - Chat UI redesign + case-study screenshots
 
-### v1.1.0+ (Web UI catalogue & context milestone) — COMPLETED
+### v1.1.0+ (post-release milestones, tag `v1.2.0`) — COMPLETED
+
+**Performance core (Phase 5 / v3.0 items delivered early)**:
+
+- Rust PyO3 continuous-batching + speculative-decoding core, wired into the generation path
+- AWQ engine path + GGUF quant persistence + Rust coordinator on GGUF; EXL2 pending
+- GGUF inference lock + `n_batch` tuning (Q2_K @ 146 t/s)
+- Long-context (250k) + context compression; MoE layer-split + expert-cache backend
+- Native GLM and Qwen GGUF support
+
+**Ecosystem & API (Phase 4 / v2.5 partially delivered)**:
+
+- OpenAI-compatible `/v1/chat/completions` with native tool calling
+- Ollama-compatible API with NDJSON streaming + usage stats
+- Opt-in API-key enforcement + authenticated inference dashboard
+
+**3D pipeline**:
+
+- Text-to-3D generation, persistence + evaluation, reusable viewer, 3MF downloads
+
+**Web UI catalogue & context**:
 
 - Rich model catalogue pickers (Hub pull + active model) with resource-fit badges + quantization variants
 - Model info modal with Hub model card + link to the model page

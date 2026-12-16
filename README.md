@@ -11,11 +11,12 @@ intelligent caching. It also **orchestrates sibling microservices** (Open Fantas
 for image & video generation, Olly Voice for speech) so a single entry point covers
 text, vision, image, video, and voice.
 
-> **Current status — v1.1.0**: Production-ready. Local inference orchestrator with
-> model modality classification, sibling-server orchestration, a full-featured web UI
-> (style picker, model catalogue with resource-fit + quantization info, model delete,
-> request-context inspector), and a native guided-setup installer. See
-> [Roadmap](#roadmap) for details.
+> **Current status — v1.2.0**: Production-ready. Local inference orchestrator with
+> model modality classification, sibling-server orchestration, a Rust PyO3 inference
+> core (continuous batching + speculative decoding), OpenAI- and Ollama-compatible
+> APIs, a 3D inference pipeline, an authenticated inference dashboard, and a
+> full-featured web UI (style picker, model catalogue with resource-fit + quantization
+> info, model delete, request-context inspector). See [Roadmap](#roadmap) for details.
 
 [![Hippocratic License HL3-LAW-MIL-SV](https://img.shields.io/static/v1?label=Hippocratic%20License&message=HL3-LAW-MIL-SV&labelColor=5e2751&color=bc8c3d)](https://firstdonoharm.dev/version/3/0/law-mil-sv.html)
 
@@ -1220,7 +1221,7 @@ MIT
 
 ## Roadmap
 
-**Current Version**: v1.1.0
+**Current Version**: v1.2.0 (tagged; post-v1.1.0 milestones on `dev`)
 
 See [`.specs/ROADMAP.md`](.specs/ROADMAP.md) for detailed feature roadmap and timeline.
 
@@ -1243,7 +1244,33 @@ See [`.specs/ROADMAP.md`](.specs/ROADMAP.md) for detailed feature roadmap and ti
 - ✅ Native installer with guided setup (Tauri + NSIS, 8-screen wizard)
 - ✅ Server packaging (PyInstaller, ~30 MB bootstrap under NSIS 2 GB limit)
 
-**Post-v1.1.0 Web UI Milestone**: ✅ COMPLETED (branch `feature/webui-catalog-picker-context-panel`)
+**Post-v1.1.0 Milestones**: ✅ COMPLETED (branch `feature/webui-catalog-picker-context-panel`, tagged `v1.2.0`)
+
+**Performance & inference core** (issues #2–#5):
+
+- ✅ Memory-split + quantization groundwork for the transformers fallback (issue #2)
+- ✅ Rust PyO3 continuous-batching core (issue #3) — `inference_core_rb/`, wired into the generation path via `src/rust_core_runtime.py`
+- ✅ Rust PyO3 speculative-decoding core (issue #4)
+- ✅ Windows `.pyd` CI build for `inference_core_rb`
+- ✅ AWQ engine path wired end-to-end + GGUF quant persistence + Rust coordinator on GGUF (issue #5); EXL2 remains an integration point
+- ✅ GGUF inference lock + `n_batch` tuning (Q2_K @ 146 t/s)
+- ✅ Long-context support (250k roadmap) + context compression (`src/long_context.py`)
+- ✅ MoE layer-split + tensor_split; standalone llama-server MoE expert-cache backend (`src/moe_server.py`)
+- ✅ Native GLM and Qwen GGUF support
+
+**Ecosystem & API compatibility**:
+
+- ✅ OpenAI-compatible `/v1/chat/completions` with native tool calling (`src/routes/v1.py`), incl. Qwen3 `<tool_call>` translation and thinking-block stripping
+- ✅ Ollama-compatible API (`/api/chat`, `/api/tags`) with NDJSON streaming + usage stats
+- ✅ Opt-in API-key enforcement + authenticated inference dashboard with configurable widgets (`src/auth.py`, `src/auth_middleware.py`)
+
+**3D pipeline**:
+
+- ✅ Text-to-3D scene generation, persistence + evaluation, reusable viewer
+- ✅ Automatic pipeline routing, image-model selection, coordinated cross-service resources
+- ✅ 3MF downloads for 3D previews
+
+**Web UI catalogue & context**:
 
 - ✅ Rich model catalogue pickers for Hub pull + active model (badges, author, downloads, likes, updated date, gated flag)
 - ✅ Model info modal with full Hub model card + link to the model page (`GET /hub/model/{repo_id}`)
@@ -1268,14 +1295,9 @@ See [`.specs/ROADMAP.md`](.specs/ROADMAP.md) for detailed feature roadmap and ti
 **Future Releases**:
 
 - v1.5: Advanced features (sessions, sampling params, model aliases)
-- v2.0: Production hardening (auth, monitoring, scaling)
-- v2.5: Ecosystem integration (OpenAI API, LangChain)
-- v3.0: Performance optimizations (batching, speculative decoding)
-
-**Recent Web UI work** (post-v1.1.0, on `feature/webui-catalog-picker-context-panel`):
-catalogue pickers, resource-fit + quantization info, model info modal, bulk delete,
-request-context inspector, and the CSS-only style picker — see the Roadmap section above
-and [`.specs/ROADMAP.md`](.specs/ROADMAP.md) changelog.
+- v2.0: Production hardening — partially done (opt-in API keys + dashboard shipped); remaining: audit trail, GPU memory alerts, horizontal scaling
+- v2.5: Ecosystem integration — partially done (OpenAI-compatible API shipped); remaining: LangChain integration, Docker Compose stack
+- v3.0: Performance optimizations — ✅ substantially delivered post-v1.1.0 (continuous batching, speculative decoding, AWQ, long-context, MoE expert cache); remaining: model quantization caching, INT4 GPTQ/AWQ catalog work
 
 ---
 

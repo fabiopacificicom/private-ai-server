@@ -24,7 +24,7 @@
 - ✅ Chat UI redesigned to match the setup wizard (dark theme, collapsible sidebar)
 - ✅ Case-study screenshots + updated README / ADR / CHANGELOG
 
-**Web UI Milestone (post-v1.1.0)**: ✅ COMPLETED (`feature/webui-catalog-picker-context-panel`)
+**Web UI Milestone (post-v1.1.0)**: ✅ COMPLETED (`feature/webui-catalog-picker-context-panel`, tag `v1.2.0`)
 
 - ✅ Rich model catalogue pickers — Hub pull + active model (`8dffbeb`)
 - ✅ Broken HF snapshot detection + repair, LFM3-1.7B fixed (`8dffbeb`)
@@ -35,6 +35,29 @@
 - ✅ Trending catalogue cache + refresh button (`547c7f2`)
 - ✅ Delete models from disk — single + bulk multi-select (`e968b9d`)
 - ✅ Fresh web UI screenshots (Playwright) + README / ROADMAP refresh
+
+**Performance Core Milestone (post-v1.1.0)**: ✅ COMPLETED — Phase 5 items delivered early
+
+- ✅ Memory-split + quantization groundwork for transformers fallback (issue #2, `ecae48f`)
+- ✅ Rust PyO3 continuous-batching core (issue #3, `16c106e`) + speculative-decoding core (issue #4), wired into the generation path (`9f5532f`)
+- ✅ Windows `.pyd` CI build for `inference_core_rb` (`3a93ba1`)
+- ✅ AWQ engine path + GGUF quant persistence + Rust coordinator on GGUF (issue #5, `40d1b3e`); EXL2 remains an integration point
+- ✅ GGUF inference lock + `n_batch` tuning — Q2_K @ 146 t/s (`296a6d6`)
+- ✅ Long-context (250k roadmap) + context compression (`fc1d814`, `a76bc5b`)
+- ✅ MoE layer-split + tensor_split + llama-server expert-cache backend (`e060b03`, `47c2743`)
+- ✅ Native GLM and Qwen GGUF support (`a9f7f47`)
+
+**Ecosystem & API Milestone (post-v1.1.0)**: ✅ COMPLETED — Phase 4 partially delivered
+
+- ✅ OpenAI-compatible `/v1/chat/completions` with native tool calling (`3094c9e` + fixes)
+- ✅ Ollama-compatible API with NDJSON streaming + usage stats (`1a3ddab`, `22e5598`)
+- ✅ Opt-in API-key enforcement + authenticated inference dashboard (`533f509` → `b723d55`)
+
+**3D Pipeline Milestone (post-v1.1.0)**: ✅ COMPLETED
+
+- ✅ Text-to-3D scene generation, persistence + evaluation, reusable viewer (`a9bc078` → `9ec5934`)
+- ✅ Automatic pipeline routing, image-model selection, coordinated resources (`8715540`, `01f5915`, `fb42f12`)
+- ✅ 3MF downloads for 3D previews (`7a3fadc`)
 
 **Next Up**: See the "Next Up" section below (Phase 2: Advanced Features, v1.5).
 
@@ -817,7 +840,9 @@ Client → Load Balancer → [Server 1, Server 2, Server 3]
 
 **Timeline**: 4-6 weeks
 
-### 4.1 OpenAI-Compatible API
+**Status**: 🟡 PARTIALLY DELIVERED post-v1.1.0 — 4.1 (OpenAI-compatible API) and 4.2 (Function Calling) are implemented on `dev` (`src/routes/v1.py`, commit `3094c9e` + Qwen3 tool-call fixes); 4.3 (LangChain) and 4.4 (Docker Compose) remain.
+
+### 4.1 OpenAI-Compatible API — ✅ IMPLEMENTED (post-v1.1.0)
 
 **Priority**: HIGH  
 **Effort**: Medium (2-3 days)
@@ -842,7 +867,7 @@ Client → Load Balancer → [Server 1, Server 2, Server 3]
 
 ---
 
-### 4.2 Function Calling Support
+### 4.2 Function Calling Support — ✅ IMPLEMENTED (post-v1.1.0)
 
 **Priority**: MEDIUM  
 **Effort**: Large (1 week)
@@ -950,7 +975,9 @@ response = llm("What is the capital of France?")
 
 **Timeline**: 6-8 weeks
 
-### 5.1 Continuous Batching (vLLM)
+**Status**: 🟢 MOSTLY DELIVERED post-v1.1.0 — 5.1 (continuous batching) and 5.3 (speculative decoding) shipped as the Rust PyO3 inference core (`16c106e`, `9f5532f`); 5.4 partially (AWQ engine path wired, `40d1b3e`); 5.2 (quantization caching) remains.
+
+### 5.1 Continuous Batching (vLLM) — ✅ IMPLEMENTED (Rust core, post-v1.1.0)
 
 **Priority**: HIGH  
 **Effort**: Medium (2-3 days)
@@ -992,7 +1019,7 @@ response = llm("What is the capital of France?")
 
 ---
 
-### 5.3 Speculative Decoding
+### 5.3 Speculative Decoding — ✅ IMPLEMENTED (Rust core, post-v1.1.0)
 
 **Priority**: LOW  
 **Effort**: Large (1 week)
@@ -1014,7 +1041,7 @@ response = llm("What is the capital of France?")
 
 ---
 
-### 5.4 INT4 Quantization (GPTQ/AWQ)
+### 5.4 INT4 Quantization (GPTQ/AWQ) — 🟡 PARTIAL (AWQ wired post-v1.1.0)
 
 **Priority**: MEDIUM  
 **Effort**: Medium (2-3 days)
@@ -1095,7 +1122,32 @@ See `CONTRIBUTING.md` for development workflow.
 
 ## Changelog
 
-### v1.1.0+ (post-release — Web UI catalogue & context milestone, branch `feature/webui-catalog-picker-context-panel`)
+### v1.1.0+ (post-release — performance core, ecosystem API, 3D pipeline & Web UI milestone; branch `feature/webui-catalog-picker-context-panel`, tag `v1.2.0`)
+
+**Performance & inference core — Phase 5 (v3.0) items delivered early**:
+
+- Rust PyO3 continuous-batching core (issue #3) + speculative-decoding core (issue #4), wired into the generation path (`src/rust_core_runtime.py`, `inference_core_rb/`)
+- Windows `.pyd` CI build for `inference_core_rb`
+- Memory-split + quantization groundwork for the transformers fallback (issue #2)
+- AWQ engine path wired end-to-end + GGUF quant persistence + Rust coordinator on GGUF (issue #5); EXL2 remains an integration point
+- GGUF inference lock + `n_batch` tuning (Q2_K @ 146 t/s)
+- Long-context support (250k roadmap) + context compression
+- MoE layer-split + tensor_split; standalone llama-server MoE expert-cache backend
+- Native GLM and Qwen GGUF support; Qwen3 ChatML template fix
+
+**Ecosystem & API compatibility — Phase 4 (v2.5) partially delivered**:
+
+- OpenAI-compatible `/v1/chat/completions` with native tool calling (Qwen3 `<tool_call>` translation, thinking-block stripping, streaming deltas)
+- Ollama-compatible API (`/api/chat`, `/api/tags`) with NDJSON streaming + usage stats
+- Opt-in API-key enforcement + authenticated inference dashboard with configurable widgets
+
+**3D pipeline**:
+
+- Text-to-3D scene generation, persistence + evaluation, reusable viewer
+- Automatic pipeline routing, image-model selection, coordinated cross-service resources
+- 3MF downloads for 3D previews
+
+**Web UI catalogue & context**:
 
 - Rich model catalogue pickers for Hub pull + active model (badges, author, downloads, likes, updated date, gated flag)
 - Broken HF snapshot detection + repair endpoint (LFM3-1.7B fixed)
