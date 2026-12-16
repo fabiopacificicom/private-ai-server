@@ -84,3 +84,24 @@ Fix: detect broken snapshots and repair them.
 ## Status
 [x] Completed — Completed on: 2026-12-16
 Notes: LFM3-1.7B repair endpoint verified live (broken snapshot deleted, re-downloaded via cached blobs). Broken HF snapshots are now flagged in /models and /api/tags with `integrity: "broken"` and surfaced with a Repair button in the active-model catalogue. Hub search renders rich rows (modality badge, author, downloads, likes, updated date, gated flag) and selection syncs with the hidden #hubSelect so pullModel() is unchanged. Active-model picker keeps the hidden select as the source of truth for all existing consumers. System prompt persists in localStorage (pai-generation-options-v1) and feeds buildPayload(); the request-context panel shows the exact message array with per-message roles/char counts and a JSON copy button.
+
+## Follow-up work (completed after initial scope)
+
+### UI style picker + mobile sidebar toggle (commit 4ce87b6)
+
+- Moved the mobile sidebar toggle to the right end of the chat-header action group.
+- Added a CSS-only style picker (`#stylePicker`) with four themes: classic, aurora, paper,
+  terminal. Themes are keyed on `:root[data-style=...]` and restyle colors, fonts, spacing,
+  card shapes, borders, and subtle animations without changing any functionality.
+- Selection persists in `localStorage['pai-ui-style']` and is independent of dark/light theme.
+
+### Empty states + model info modal (commit e5df47f)
+
+- Unified empty-state rendering via `buildEmptyState()` (icon + message) for the model
+  picker, hub search, leaderboard, evaluations, pull jobs, and peers lists.
+- Added a per-row Info button in the model pickers opening `#modelInfoModal`:
+  - New backend endpoint `GET /hub/model/{repo_id}` returns hub metadata (author, license,
+    downloads, likes, tags, last-modified, gated/private flags) plus the README model card
+    (200KB cap, fetched via `hf_hub_download`).
+  - Modal shows a stats grid, tag chips, and the rendered model card, with a link to the
+    Hugging Face model page (hidden for local paths / non-repo ids).
