@@ -16,6 +16,9 @@ testable.
 
 ```mermaid
 graph TD
+  Desktop["🖥️ Tauri Desktop App\n8-screen setup wizard\n+ NSIS installer"]
+  WebUI["🌐 Web UI (static/)\nChat / Image / Audio"]
+
   Client["🧑 Client\nHTTP / JSON, Ollama-compatible"]
   App["🚀 FastAPI app.py\nentry point + exception handler"]
 
@@ -23,6 +26,8 @@ graph TD
   Models["📦 /models + /pull"]
   Jobs["📋 /jobs"]
   System["🩺 /health /status /diag"]
+  Ollama["🔌 /ollama\nOllama-compatible routes"]
+  Siblings["🔄 /generate + /tts\nsibling orchestration"]
 
   Loader["⚙️ loader.py\nload_model() dispatcher"]
   Cache["🧠 model_cache.py\nLRU + cooldown"]
@@ -37,11 +42,19 @@ graph TD
   TF["Transformers\n+ bitsandbytes"]
   LLAMA["llama.cpp\n(GGUF)"]
 
+  Fantasia["🎨 Open Fantasia :8765\nimage generation"]
+  Voice["🗣️ Olly Voice :8766\nTTS / voice"]
+
+  Desktop --> WebUI
+  Desktop --> App
+  WebUI --> App
   Client --> App
   App --> Chat
   App --> Models
   App --> Jobs
   App --> System
+  App --> Ollama
+  App --> Siblings
 
   Chat --> Loader
   Chat --> MM
@@ -58,6 +71,8 @@ graph TD
   Jobs --> DB
   System --> DB
   System --> State
+  Siblings --> Fantasia
+  Siblings --> Voice
 ```
 
 ## Context
@@ -77,12 +92,21 @@ The server must:
 
 ## Chosen platforms
 
-- **Frontend:** None — HTTP/JSON API only (FastAPI auto-generated OpenAPI docs at `/docs`).
+- **Frontend:** Web UI served by the server (`static/` — Chat / Image / Audio) plus a
+  Tauri v2 desktop app (`desktop/`) that doubles as an NSIS installer with a guided
+  setup wizard. The web UI uses prebuilt Tailwind CSS and loads Lucide icons
+  from a pinned CDN. Three.js is shipped locally for interactive GLB viewing. FastAPI
+  auto-generated OpenAPI docs are available at `/docs`.
 - **Backend:** Python 3.10+, FastAPI, uvicorn.
 - **Database:** SQLite (via `src/database.py`, a `JobDatabase` class) for persistent
   pull-job state (`jobs.db`).
+- **Desktop/Installer:** Tauri v2 (Rust + WebView2) + NSIS, packaging a stripped
+  PyInstaller server bootstrap (`server.spec`, ~30 MB).
+- **Sibling services:** Open Fantasia (image gen, :8765) and Olly Voice (TTS, :8766)
+  orchestrated from this server.
 - **Deploy:** Local / self-hosted; `docker-compose.yml` and `Dockerfile` provided;
-  WSL startup script (`scripts/start-wsl-server.sh`).
+  WSL startup script (`scripts/start-wsl-server.sh`); single-command release packaging
+  (`scripts/package-release.ps1` / `.sh`).
 
 ## Main components
 
@@ -90,6 +114,11 @@ The server must:
   handler, router wiring, DB + manifest init.
 - **`src/config.py`** — environment setup (`.env`), optional backend imports with
   availability flags, constants, logging config.
+- **`src/settings.py`** — validated non-secret configuration persisted separately from `.env`
+  for the next server launch.
+- **`src/node_discovery.py`** — health checks for explicitly configured local peer IPs.
+- **`src/auth.py` / `src/auth_middleware.py`** — locally provisioned administrator,
+  optional client-key enforcement and persistent request metrics.
 - **`src/state.py`** — shared mutable server state (model cache, metadata, failed loads).
 - **`src/schemas.py`** — Pydantic request models (chat, multimodal).
 - **`src/model_cache.py`** — LRU eviction, cooldown tracking, cache_model().
@@ -98,8 +127,18 @@ The server must:
 - **`src/gguf.py`** — GGUF backend via llama-cpp-python + prompt building.
 - **`src/multimodal.py`** — multimodal model loading, media decoding, inference, streaming.
 - **`src/database.py`** — SQLite-backed job storage.
-- **`src/routes/`** — FastAPI routers: `chat`, `models`, `jobs`, `system`.
+- **`src/routes/`** — FastAPI routers: `chat`, `models`, `jobs`, `system`, `ollama`,
+  `siblings`.
 - **`src/utils.py`** — `with_timeout()` helper and GPU cleanup.
+- **`src/classify.py`** — model modality classification (chat / vision / imagegen /
+  voice / embeddings).
+- **`src/siblings.py`** — probes and proxies to sibling servers (Open Fantasia,
+  Olly Voice).
+- **`static/`** — web UI (Chat / Image / Audio) served by the server.
+- **`desktop/`** — Tauri v2 desktop app + NSIS installer with an 8-screen guided
+  setup wizard; packages the server via `server.spec` (PyInstaller).
+- **`scripts/package-release.ps1` / `.sh`** — single-command release packaging for
+  the server bundle and the NSIS installer.
 
 ## Architectural decisions
 
@@ -133,6 +172,54 @@ The server must:
   and, in later phases, routes to them or prompts the user to install them. This
   keeps `private-ai-server` as a text/vision brain while offering a unified entry
   point to the full local inference stack.
+- **Native installer with guided setup (Tauri + NSIS).**
+  *Implicit alternative:* ship a zip + terminal-based setup instructions.
+  *Chosen:* a Tauri desktop app that doubles as an NSIS installer with an 8-screen
+  wizard (Detect → Services → Run mode → Models → Install → Test → Launch → Done),
+  so non-technical users reach a working Chat + Image + Voice UI without a terminal.
+- **Server-served web UI (`static/`).**
+  *Implicit alternative:* a separate frontend app (React/Vite) with its own build
+  and dev server.
+  *Chosen:* a vanilla JS UI served by FastAPI at `/`. Tailwind CSS is built during
+  development and the compiled stylesheet is shipped with the server, so runtime
+  deployments do not require Node.js.
+- **Local 3D asset viewer.** Three.js renders self-contained GLB files in the
+  browser; image-to-3D model inference runs in a separate loopback service.
+  The UI can export geometry-only 3MF locally, converting glTF metres/Y-up to
+  millimetres/Z-up. Slicer validation remains necessary before printing.
+- **Text-to-3D orchestration.** The server may chain its image sibling and the
+  local image-to-3D service, returning the intermediate image and persisted GLB.
+  `/text-to-3d` exposes the chain; `/image-to-3d` accepts raw image bytes.
+- **Coordinated 3D resources.** 3D requests queue locally, reserve the image
+  sibling for the duration, release its image pipeline after generation, and
+  wait for configured RAM, commit and VRAM headroom before conversion. Other
+  processes do not participate, so admission checks cannot guarantee capacity.
+- **Text-model scene tool.** An opt-in chat request asks the text model for
+  bounded primitive scene data, validates it without executing code, and returns
+  a self-contained GLB asset persisted in the server user's local data directory.
+  `/chat` and `/api/chat` enable it with `scene_3d: true` and `stream: false`.
+  Image-to-3D inference remains a separate service.
+- **Local 3D evaluations.** Sequential model evaluations and shared result likes
+  persist in SQLite. Reliability scores exclude load and infrastructure failures;
+  saved GLBs remain in the server user's application-data directory.
+- **Explicit peer visibility without distributed inference.**
+  Administrators may configure local IP URLs to probe for health and display in
+  the dashboard. No network scanning, credential forwarding, or workload routing
+  is performed.
+- **Control-panel settings persist separately from `.env` and require a restart.**
+  Existing launch environment variables and command-line arguments retain
+  precedence over saved settings, which override `.env`; secrets are excluded
+  from the settings API.
+- **Administrator sessions and optional client API keys.**
+  The administrator password is provisioned locally and stored as a salted
+  password hash. Client keys are stored hashed and may be enforced for API
+  access. Request metadata is persisted in SQLite; unavailable token counts
+  remain unknown. Remote access requires a trusted HTTPS reverse proxy.
+- **Small server bootstrap + on-first-run runtime provisioning.**
+  *Implicit alternative:* bundle the full torch/transformers runtime in the installer.
+  *Chosen:* PyInstaller ships a ~30 MB bootstrap (heavy ML libs excluded) to stay
+  under the NSIS 2 GB file limit; the wizard installs the CUDA runtime on first run
+  based on detected GPU.
 
 ## Sibling servers
 
@@ -176,7 +263,7 @@ simpler, more resilient, and each service scales independently.
 
 ## What is NOT in scope
 
-- No authentication / multi-user access control (private, single-user server).
+- No multi-user administrator roles or tenant isolation.
 - No model training or fine-tuning.
 - No distributed / multi-node inference.
 - No automatic model download at inference time.

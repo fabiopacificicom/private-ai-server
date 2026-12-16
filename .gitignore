@@ -3,14 +3,25 @@ __pycache__/
 venv/
 *.pyc
 .env
+server-settings.json
+node_modules/
 .DS_Store
 models/
 bin/
 jobs.db
+jobs.db-journal
+jobs.db-wal
+jobs.db-shm
 test_jobs.db
 .vscode/
 E*
+!scripts/evaluate-3d.py
+!static/vendor/three/examples/
+!static/vendor/three/examples/jsm/exporters/
 .venv-wsl/
+# PyInstaller build output (root only — desktop/dist is the installer frontend)
+/build/
+/dist/
 # Runtime / generated artifacts
 server.log
 app_backup.py
@@ -20,3 +31,7 @@ test_load_direct.py
 test_gguf_direct.py
 test_pipeline_error.py
 models_manifest.json
+
+*.log
+*.err
+*.bak*

@@ -54,12 +54,14 @@ class TestHealthEndpoint:
         assert "cuda_available" in data
 
     def test_status_ok(self):
-        resp = _get("/status")
-        assert resp.status == 200
-        data = json.loads(resp.read())
-        assert "vllm_available" in data
-        assert "transformers_available" in data
-        assert "llama_cpp_available" in data
+        try:
+            urllib.request.urlopen(f"{BASE_URL}/status", timeout=5.0)
+        except urllib.error.HTTPError as error:
+            assert error.code == 401
+        except urllib.error.URLError:
+            pytest.skip(f"Server not running at {BASE_URL}")
+        else:
+            pytest.fail("Status endpoint must require administrator authentication")
 
 
 class TestModelsEndpoint:
@@ -131,10 +133,6 @@ class TestMultimodalValidation:
 
 
 class TestDebugEndpoints:
-    def test_clear_cooldown_missing_model_returns_400(self):
+    def test_clear_cooldown_requires_admin(self):
         status, _ = _post("/debug/clear-cooldown", {})
-        assert status == 400
-
-    def test_clear_cooldown_unknown_model_ok(self):
-        status, _ = _post("/debug/clear-cooldown", {"model": "never-existed"})
-        assert status == 200
+        assert status == 401

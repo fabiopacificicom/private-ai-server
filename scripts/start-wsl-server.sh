@@ -7,7 +7,12 @@ set -e
 cd /mnt/d/ai-server-py
 
 # Load environment variables from .env
-export $(grep -v '^#' .env | xargs)
+_PAI_SETTINGS=$(python3 -c 'import sys; sys.path.insert(0, "src"); from settings import shell_exports; print(shell_exports())') || exit 1
+set -a
+source .env
+set +a
+eval "$_PAI_SETTINGS"
+unset _PAI_SETTINGS
 
 # Ensure HF_HOME is set
 export HF_HOME=${HF_HOME:-/mnt/e/private-ai-server/models}

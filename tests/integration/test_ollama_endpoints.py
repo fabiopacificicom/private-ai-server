@@ -4,12 +4,13 @@ These hit a running server and skip if it's unreachable.
 """
 
 import json
+import os
 import urllib.error
 import urllib.request
 
 import pytest
 
-BASE_URL = "http://127.0.0.1:11434"
+BASE_URL = "http://127.0.0.1:8005"
 
 
 def _get(path, timeout=10.0):
@@ -60,7 +61,7 @@ class TestApiTags:
         if data["models"]:
             m = data["models"][0]
             assert "modality" in m
-            assert m["modality"] in ("chat", "vision", "imagegen", "voice", "embeddings", "unknown")
+            assert m["modality"] in ("chat", "vision", "imagegen", "video", "voice", "embeddings", "unknown")
 
     def test_tags_has_services(self):
         resp = _get("/api/tags")
@@ -83,6 +84,8 @@ class TestApiChatValidation:
         assert status >= 400
 
 
+@pytest.mark.skipif(os.getenv("RUN_MODEL_INTEGRATION_TESTS") != "1",
+                    reason="Set RUN_MODEL_INTEGRATION_TESTS=1 to run live model inference")
 class TestApiChatNonStreaming:
     def test_chat_returns_ollama_shape(self):
         status, body = _post("/api/chat", {
@@ -98,6 +101,8 @@ class TestApiChatNonStreaming:
         assert "content" in data["message"]
 
 
+@pytest.mark.skipif(os.getenv("RUN_MODEL_INTEGRATION_TESTS") != "1",
+                    reason="Set RUN_MODEL_INTEGRATION_TESTS=1 to run live model inference")
 class TestApiChatStreaming:
     def test_streaming_returns_ndjson(self):
         req = urllib.request.Request(

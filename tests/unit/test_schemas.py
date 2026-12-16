@@ -15,7 +15,7 @@ class TestChatRequest:
         assert req.max_tokens == 512  # default
         assert req.temperature == 0.7  # default
         assert req.stream is False
-        assert req.timeout == 120  # default
+        assert req.timeout == 600  # default
 
     def test_full_request(self):
         req = ChatRequest(
@@ -75,7 +75,7 @@ class TestMultimodalChatRequest:
             model="meta-models/Muse-Glimmer-30B",
             messages=[MultimodalMessage(role="user", content="hi")],
         )
-        assert req.timeout == 180  # default
+        assert req.timeout == 600  # default
         assert req.max_tokens == 512
 
     def test_streaming_flag(self):

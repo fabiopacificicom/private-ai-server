@@ -1,0 +1,13 @@
+{
+  "name": "pai-3d-render",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Render self-contained Private AI Server GLB assets with Three.js",
+  "license": "MIT",
+  "exports": "./index.js",
+  "files": ["index.js"],
+  "peerDependencies": {
+    "three": ">=0.164.1 <0.165.0"
+  }
+}

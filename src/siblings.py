@@ -8,6 +8,7 @@ and surface a clear error (with install instructions) when one is unreachable.
 
 Sibling contracts (confirmed against the running services):
 - Open Fantasia  POST /generate — JSON body -> raw image bytes (e.g. image/png)
+- Open Fantasia  POST /video    — JSON body -> raw mp4 bytes (video/mp4)
 - Olly Voice    POST /tts      — multipart/form-data (text=...) -> wav bytes
 """
 
@@ -24,10 +25,20 @@ class SiblingUnavailable(Exception):
     """Raised when a sibling server cannot be reached."""
 
 
+class SiblingResponseError(SiblingUnavailable):
+    """A reachable sibling returned a non-success status."""
+
+    def __init__(self, status: int, detail: str):
+        self.status = status
+        self.detail = detail
+        super().__init__(f"Sibling returned {status}: {detail}")
+
+
 # Install commands shown to the user when a sibling is not running.
 SIBLING_INSTALL: Dict[str, str] = {
     "imagegen": "git clone https://github.com/fabiopacifici-bot/open-fantasia-imagegen",
     "voice": "git clone https://github.com/fabiopacificicom/olly-voice-server",
+    "video": "git clone https://github.com/fabiopacifici-bot/open-fantasia-imagegen",
 }
 
 # Short connect timeout so unreachable siblings fail fast (503) instead of
@@ -38,7 +49,8 @@ READ_TIMEOUT: float = 180.0
 
 def _http_post(url: str, body: bytes, content_type: str,
                connect_timeout: float = CONNECT_TIMEOUT,
-               read_timeout: float = READ_TIMEOUT) -> Tuple[bytes, Dict[str, str]]:
+               read_timeout: float = READ_TIMEOUT,
+               extra_headers: Dict[str, str] | None = None) -> Tuple[bytes, Dict[str, str]]:
     """POST a body to a sibling and return (body_bytes, headers).
 
     Uses a short connect timeout and a separate longer read timeout so an
@@ -56,18 +68,17 @@ def _http_post(url: str, body: bytes, content_type: str,
     try:
         conn = conn_cls(host, port, timeout=connect_timeout)
         try:
-            conn.request("POST", path, body=body,
-                         headers={"Content-Type": content_type,
-                                  "Content-Length": str(len(body))})
+            headers = {"Content-Type": content_type, "Content-Length": str(len(body))}
+            if extra_headers:
+                headers.update(extra_headers)
+            conn.request("POST", path, body=body, headers=headers)
             # Extend the socket read timeout now that we're connected
             conn.sock.settimeout(read_timeout)
             resp = conn.getresponse()
             data = resp.read()
             headers = {k.lower(): v for k, v in resp.getheaders()}
             if resp.status < 200 or resp.status >= 300:
-                raise SiblingUnavailable(
-                    f"Sibling returned {resp.status}: {_maybe_detail(data)}"
-                )
+                raise SiblingResponseError(resp.status, _maybe_detail(data))
             return data, headers
         finally:
             conn.close()
@@ -91,15 +102,29 @@ def _maybe_detail(data: bytes) -> str:
 
 def proxy_binary(url: str, payload: Dict[str, Any],
                  connect_timeout: float = CONNECT_TIMEOUT,
-                 read_timeout: float = READ_TIMEOUT) -> Tuple[bytes, Dict[str, str]]:
+                 read_timeout: float = READ_TIMEOUT,
+                 extra_headers: Dict[str, str] | None = None) -> Tuple[bytes, Dict[str, str]]:
     """POST a JSON payload to a sibling and return (raw_bytes, response_headers).
 
     Used for image generation (Open Fantasia), which returns raw image bytes
     (not JSON). Raises SiblingUnavailable on connection failure or non-2xx.
     """
     body = json.dumps(payload).encode("utf-8")
+    if extra_headers:
+        return _http_post(url, body, "application/json", connect_timeout=connect_timeout,
+                          read_timeout=read_timeout, extra_headers=extra_headers)
     return _http_post(url, body, "application/json",
                       connect_timeout=connect_timeout, read_timeout=read_timeout)
+
+
+def proxy_image_3d(url: str, image: bytes, content_type: str) -> bytes:
+    """Send image bytes to the configured 3D service."""
+    data, headers = _http_post(url, image, content_type, read_timeout=330.0)
+    if headers.get("content-type", "").split(";", 1)[0].strip().lower() != "model/gltf-binary":
+        raise SiblingUnavailable("3D service returned an unexpected content type.")
+    if len(data) < 20 or len(data) > 50 * 1024 * 1024 or data[:4] != b"glTF":
+        raise SiblingUnavailable("3D service returned an invalid GLB.")
+    return data
 
 
 def proxy_multipart(url: str, fields: Dict[str, Any],
@@ -140,6 +165,12 @@ def get_sibling_config(modality: str) -> Dict[str, Any]:
             "url": config.IMAGE_SERVER_URL,
             "service": "Open Fantasia",
             "install": SIBLING_INSTALL["imagegen"],
+        }
+    if modality == "video":
+        return {
+            "url": config.IMAGE_SERVER_URL,
+            "service": "Open Fantasia",
+            "install": SIBLING_INSTALL["video"],
         }
     if modality == "voice":
         return {

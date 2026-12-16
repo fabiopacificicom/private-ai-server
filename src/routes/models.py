@@ -1,5 +1,7 @@
 import asyncio
 import os
+import re
+import shutil
 import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -10,8 +12,10 @@ import config
 import state
 from classify import classify_modality, check_services
 import model_cache as mcache
-from loader import load_model, resolve_model_cache_path, calculate_downloaded_bytes, save_manifest
+from loader import (load_model, resolve_model_cache_path, calculate_downloaded_bytes,
+                    save_manifest, _is_hf_lock_path, _is_inference_gguf)
 from database import get_job_db
+from routes.scene_evaluations import scene_scores
 
 router = APIRouter()
 
@@ -36,6 +40,34 @@ def get_model_scan_dirs(base_path: str) -> List[str]:
     except Exception:
         pass
     return candidates
+
+
+def _snapshot_is_broken(snapshot_path: str) -> bool:
+    """True when a snapshot dir contains files but none is readable (broken symlinks).
+
+    HF caches created under WSL can leave Windows-side snapshots as 0-byte
+    reparse points that cannot be followed, so every file reads as empty and
+    transformers fails with "Unrecognized model". Detect that state so the UI
+    can flag the model and offer a repair.
+    """
+    if not os.path.isdir(snapshot_path):
+        return False
+    files = 0
+    readable = 0
+    try:
+        for root, dirs, fnames in os.walk(snapshot_path):
+            dirs[:] = [d for d in dirs if d.lower() != ".locks"]
+            for fname in fnames:
+                fpath = os.path.join(root, fname)
+                files += 1
+                try:
+                    if os.path.getsize(fpath) > 0:
+                        readable += 1
+                except OSError:
+                    pass
+    except OSError:
+        return False
+    return files > 0 and readable == 0
 
 
 def _resolve_snapshot_path(cache_root: str) -> Optional[str]:
@@ -146,7 +178,10 @@ def _discover_ollama_models() -> List[Dict[str, Any]]:
 )
 async def list_models():
     models = []
-    for name, meta in state.model_meta.items():
+    for name, meta in list(state.model_meta.items()):
+        if meta.get("local_path") and _is_hf_lock_path(meta["local_path"]):
+            del state.model_meta[name]
+            continue
         models.append({
             "model": name,
             "description": meta.get("description"),
@@ -156,6 +191,7 @@ async def list_models():
             "local_path": meta.get("local_path"),
             "load_duration": meta.get("load_duration_ns"),
             "modality": classify_modality(name),
+            "integrity": "broken" if meta.get("local_path") and _snapshot_is_broken(meta["local_path"]) else "ok",
         })
 
     try:
@@ -166,6 +202,7 @@ async def list_models():
         all_scan_dirs = get_model_scan_dirs(hf_home) + config.MODELS_EXTRA_SCAN_DIRS
         for scan_dir in all_scan_dirs:
             for root, dirs, files in os.walk(scan_dir):
+                dirs[:] = [directory for directory in dirs if directory.lower() != ".locks"]
                 for entry in dirs:
                     if not entry.startswith("models--"):
                         continue
@@ -183,15 +220,17 @@ async def list_models():
                                 size += os.path.getsize(os.path.join(r2, f2))
                             except Exception:
                                 pass
+                    broken = _snapshot_is_broken(snapshot_path)
                     models.append({
                         "model": repo_id, "description": None, "loaded": False,
                         "backend": None, "size_bytes": size, "local_path": snapshot_path,
                         "load_duration": None, "modality": classify_modality(repo_id),
+                        "integrity": "broken" if broken else "ok",
                     })
                     seen_repos.add(repo_id)
 
                 for fname in files:
-                    if not fname.lower().endswith(".gguf"):
+                    if not _is_inference_gguf(fname):
                         continue
                     gguf_path = os.path.abspath(os.path.join(root, fname))
                     if gguf_path in seen_guuf:
@@ -200,12 +239,11 @@ async def list_models():
                         sz = os.path.getsize(gguf_path)
                     except Exception:
                         sz = None
-                    # Surface GGUF files for visibility but mark them as un-loadable
-                    # so /chat won't try them. Transformers can't read GGUF, and the
-                    # llama-cpp-python backend may not support the model's architecture.
+                    # Register local GGUFs with the native backend. Inference goes
+                    # through this server's llama.cpp loader; no Ollama daemon/API is used.
                     models.append({
-                        "model": gguf_path, "description": "GGUF (not loadable - requires llama.cpp backend)",
-                        "loaded": False, "backend": None, "size_bytes": sz,
+                        "model": gguf_path, "description": "Local GGUF model (native llama.cpp backend)",
+                        "loaded": False, "backend": "gguf_llama_cpp", "size_bytes": sz,
                         "local_path": gguf_path, "load_duration": None,
                         "modality": classify_modality(gguf_path),
                     })
@@ -233,6 +271,11 @@ async def list_models():
         config.log.exception("Error discovering Ollama models")
 
     save_manifest()
+    scores = scene_scores()
+    for model in models:
+        score = scores.get(model["model"], {})
+        model["3d_capable"] = score.get("3d_capable")
+        model["3d_score"] = score.get("score")
     return {"models": models, "services": check_services()}
 
 
@@ -260,14 +303,19 @@ async def pull_model(payload: Dict[str, Any]):
     if not model_name:
         raise HTTPException(status_code=400, detail="Missing 'model'")
 
-    if str(model_name).lower().endswith(".gguf"):
+    # Local .gguf path (e.g. E:\models\...\file.gguf) -> register, no download.
+    if _is_local_gguf_path(model_name):
         return _register_gguf(model_name)
+
+    # HF single-file reference (e.g. unsloth/Muse-Glimmer-30B-GGUF/Muse-Glimmer-30B-UD-IQ2_XXS.gguf)
+    # -> download just that file from the Hub.
+    hf_file = _hf_file_ref(model_name)
 
     quant = payload.get("quantize", "auto")
     raw_init = payload.get("init", False)
     init = raw_init.lower() in ("1", "true", "yes", "y") if isinstance(raw_init, str) else bool(raw_init)
 
-    if not config.hf_hub_available or config.snapshot_download is None:
+    if not config.hf_hub_available or config.snapshot_download is None or config.hf_hub_download is None:
         raise HTTPException(status_code=500, detail="huggingface_hub not available. pip install huggingface_hub")
 
     job_id = str(uuid.uuid4())
@@ -277,8 +325,424 @@ async def pull_model(payload: Dict[str, Any]):
         "started_at": None, "finished_at": None, "error": None,
         "local_path": None, "size_bytes": None, "preferred_quantized": None,
     })
-    asyncio.create_task(_background_pull(job_id, model_name, quant, init))
+    asyncio.create_task(_background_pull(job_id, model_name, quant, init, hf_file))
     return {"status": "accepted", "job_id": job_id}
+
+
+def _is_local_gguf_path(model_name: str) -> bool:
+    """True if the value looks like a local .gguf file path (not a HF reference)."""
+    if not str(model_name).lower().endswith(".gguf"):
+        return False
+    s = str(model_name)
+    # Windows drive path, or an existing file, or contains a backslash => local
+    if "\\" in s or os.path.isdir(os.path.dirname(s) or ".") or os.path.isfile(s):
+        return True
+    # HF references use forward slashes and have 2+ path segments (owner/repo/file.gguf)
+    return False
+
+
+def _hf_file_ref(model_name: str) -> Optional[str]:
+    """If the value is a HF repo/file reference (owner/repo/dir/file.gguf), return
+    the path-in-repo filename; otherwise None (whole-repo pull)."""
+    s = str(model_name)
+    if not s.lower().endswith(".gguf"):
+        return None
+    # A HF file reference has >= 2 '/' separators and no drive letter / backslash.
+    if "\\" in s or ":" in s:
+        return None
+    parts = s.split("/")
+    if len(parts) < 2:
+        return None
+    # last segment is the filename, the rest is the repo id
+    return parts[-1]
+
+
+@router.get(
+    "/hub/search",
+    summary="Search HuggingFace Hub models",
+    description=(
+        "Search the HuggingFace Hub for models matching a query. Returns repo ids "
+        "the user can pull. Uses `HfApi.list_models(search=...)`."
+    ),
+    tags=["models"],
+)
+async def hub_search(q: str = "", limit: int = 20, sort: Optional[str] = None):
+    if not config.hf_hub_available:
+        raise HTTPException(status_code=500, detail="huggingface_hub not available.")
+    try:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+        limit = max(1, min(limit, 50))
+        if q.strip():
+            models = await asyncio.to_thread(
+                api.list_models, search=q.strip(), limit=limit
+            )
+        else:
+            kwargs: Dict[str, Any] = {"limit": limit}
+            if sort == "downloads":
+                # Trending catalogue: most-downloaded models first.
+                kwargs["sort"] = "downloads"
+            models = await asyncio.to_thread(api.list_models, **kwargs)
+        results = [
+            {
+                "id": m.modelId,
+                "pipeline_tag": getattr(m, "pipeline_tag", None),
+                "downloads": getattr(m, "downloads", None),
+                "likes": getattr(m, "likes", None),
+                "tags": getattr(m, "tags", None),
+                "author": getattr(m, "author", None),
+                "last_modified": getattr(m, "last_modified", None).isoformat()
+                if getattr(m, "last_modified", None) else None,
+                "gated": getattr(m, "gated", None),
+                "modality": classify_modality(m.modelId),
+            }
+            for m in models
+        ]
+        return {"models": results}
+    except Exception as e:
+        config.log.exception("Hub search failed for %r", q)
+        raise HTTPException(status_code=502, detail=f"Hub search failed: {e}")
+
+
+def _estimate_bytes(info: Any) -> Optional[int]:
+    """Estimate on-disk size in bytes from safetensors parameter counts.
+
+    Uses the per-dtype parameter counts reported by the hub; unknown dtypes
+    fall back to a 2-byte (fp16) assumption.
+    """
+    st = getattr(info, "safetensors", None)
+    params = getattr(st, "parameters", None)
+    if not params:
+        return None
+    bytes_per_param = {
+        "F64": 8, "F32": 4, "BF16": 2, "F16": 2,
+        "I8": 1, "U8": 1, "I32": 4, "I64": 8, "BOOL": 1,
+    }
+    total = 0
+    for dtype, count in params.items():
+        total += count * bytes_per_param.get(str(dtype).upper(), 2)
+    return total
+
+
+@router.get(
+    "/hub/model/{repo_id:path}",
+    summary="Fetch model card details from HuggingFace Hub",
+    description=(
+        "Returns metadata and the README model card for a HuggingFace repo id. "
+        "Used by the web UI model info dialog."
+    ),
+    tags=["models"],
+)
+async def hub_model_info(repo_id: str):
+    if not config.hf_hub_available or config.model_info is None:
+        raise HTTPException(status_code=500, detail="huggingface_hub not available.")
+    try:
+        info = await asyncio.to_thread(config.model_info, repo_id)
+    except Exception as e:
+        config.log.exception("Hub model info failed for %r", repo_id)
+        raise HTTPException(status_code=502, detail=f"Hub model info failed: {e}")
+
+    def _iso(value: Any) -> Optional[str]:
+        return value.isoformat() if hasattr(value, "isoformat") else value
+
+    card = None
+    try:
+        readme_path = await asyncio.to_thread(
+            config.hf_hub_download, repo_id=repo_id, filename="README.md"
+        )
+        with open(readme_path, "r", encoding="utf-8", errors="replace") as fh:
+            card = fh.read(200_000)
+    except Exception:
+        config.log.debug("No README.md model card for %r", repo_id)
+
+    estimated = _estimate_bytes(info)
+    quantized_repos = await asyncio.to_thread(_find_quantized_repos, repo_id)
+
+    return {
+        "id": info.modelId,
+        "author": getattr(info, "author", None),
+        "license": getattr(info, "license", None),
+        "pipeline_tag": getattr(info, "pipeline_tag", None),
+        "downloads": getattr(info, "downloads", None),
+        "likes": getattr(info, "likes", None),
+        "tags": getattr(info, "tags", None) or [],
+        "last_modified": _iso(getattr(info, "last_modified", None)),
+        "gated": getattr(info, "gated", None),
+        "private": getattr(info, "private", None),
+        "modality": classify_modality(info.modelId),
+        "estimated_bytes": estimated,
+        "quant_variants": _quant_variants(repo_id, estimated),
+        "quantized_repos": quantized_repos,
+        "card": card,
+    }
+
+
+_QUANT_VARIANTS = (
+    ("4-bit (NF4)", 0.30, ["4bit", "4-bit", "nf4", "int4", "w4a16", "awq", "gptq"]),
+    ("8-bit", 0.55, ["8bit", "8-bit", "int8", "w8a16", "fp8"]),
+    ("FP16 / BF16", 1.0, ["fp16", "bf16", "float16", "bfloat16", "half"]),
+)
+
+
+def _quant_variants(repo_id: str, estimated_bytes: Optional[int]) -> List[Dict[str, Any]]:
+    """List quantization variants for a repo with estimated on-disk sizes.
+
+    Only the FP16/BF16 variant is guaranteed to exist (it is what safetensors
+    params describe); lower-bit variants are estimates of what quantized
+    re-uploads of the same model would typically require.
+    """
+    variants = []
+    for label, ratio, _markers in _QUANT_VARIANTS:
+        size = int(estimated_bytes * ratio) if estimated_bytes else None
+        variants.append({"label": label, "estimated_bytes": size})
+    return variants
+
+
+def _find_quantized_repos(repo_id: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Search the hub for quantized re-uploads of a model repo.
+
+    Looks for repos whose id shares the trailing name segment and carries a
+    quantization marker (e.g. 'unsloth/Llama-3.2-1B-Instruct-GGUF').
+    """
+    if not config.hf_hub_available:
+        return []
+    try:
+        from huggingface_hub import HfApi
+
+        name = repo_id.split("/")[-1].lower()
+        api = HfApi()
+        candidates = api.list_models(search=repo_id, limit=50)
+        results = []
+        for m in candidates:
+            mid = m.modelId
+            if mid.lower() == repo_id.lower():
+                continue
+            tail = mid.split("/")[-1].lower()
+            if name not in tail:
+                continue
+            tags = " ".join((m.tags or []) + [mid]).lower()
+            if not any(marker in tags for _label, _ratio, markers in _QUANT_VARIANTS
+                       for marker in markers):
+                continue
+            size = None
+            try:
+                size = _download_size(m, None)
+            except Exception:
+                pass
+            results.append({
+                "id": mid,
+                "downloads": getattr(m, "downloads", None),
+                "likes": getattr(m, "likes", None),
+                "last_modified": m.last_modified.isoformat() if m.last_modified else None,
+            })
+            if len(results) >= limit:
+                break
+        return results
+    except Exception as exc:
+        config.log.debug("Quantized repo search failed for %r: %s", repo_id, exc)
+        return []
+
+
+@router.post(
+    "/models/repair",
+    summary="Repair a broken local model snapshot",
+    description=(
+        "Re-materialise a broken HF snapshot (0-byte reparse points from a WSL-side pull) "
+        "by deleting the snapshot directory and re-running snapshot_download. The weight "
+        "blobs already exist in the cache, so this only re-links/copies files."
+    ),
+    tags=["models"],
+)
+async def repair_model(payload: Dict[str, Any]):
+    model_name = payload.get("model")
+    if not model_name:
+        raise HTTPException(status_code=400, detail="Missing 'model'")
+    meta = state.model_meta.get(model_name) or {}
+    local_path = meta.get("local_path")
+    if not local_path or not _snapshot_is_broken(local_path):
+        raise HTTPException(status_code=400, detail=f"Model '{model_name}' does not appear broken.")
+    if not config.hf_hub_available or config.snapshot_download is None:
+        raise HTTPException(status_code=500, detail="huggingface_hub not available.")
+
+    job_id = str(uuid.uuid4())
+    get_job_db().create_job({
+        "id": job_id, "model": model_name, "quantize": "repair", "init": False,
+        "status": "queued", "created_at": datetime.utcnow().isoformat() + "Z",
+        "started_at": None, "finished_at": None, "error": None,
+        "local_path": None, "size_bytes": None, "preferred_quantized": None,
+    })
+    asyncio.create_task(_repair_snapshot(job_id, model_name))
+    return {"status": "accepted", "job_id": job_id}
+
+
+async def _repair_snapshot(job_id: str, model_name: str) -> None:
+    """Delete the broken snapshot dir and re-download the repo (blobs are cached)."""
+    db = get_job_db()
+    db.update_job(job_id, {"status": "running", "started_at": datetime.utcnow().isoformat() + "Z"})
+    try:
+        meta = state.model_meta.get(model_name) or {}
+        local_path = meta.get("local_path")
+        if local_path and os.path.isdir(local_path):
+            await asyncio.to_thread(shutil.rmtree, local_path, True)
+        config.log.info("Repair: removed broken snapshot for %s", model_name)
+        await config.download_semaphore.acquire()
+        try:
+            new_path = await asyncio.to_thread(config.snapshot_download, repo_id=model_name)
+        finally:
+            config.download_semaphore.release()
+        state.model_meta[model_name] = {**meta, "local_path": new_path}
+        save_manifest()
+        db.update_job(job_id, {
+            "status": "succeeded", "local_path": new_path,
+            "finished_at": datetime.utcnow().isoformat() + "Z",
+        })
+        config.log.info("Repair succeeded: %s (job=%s)", model_name, job_id)
+    except Exception as e:
+        import traceback
+        db.update_job(job_id, {
+            "status": "failed", "error": str(e), "traceback": traceback.format_exc(),
+            "finished_at": datetime.utcnow().isoformat() + "Z",
+        })
+        config.log.exception("Repair failed: %s (job=%s)", model_name, job_id)
+
+
+HF_REPO_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+
+def _delete_gguf_file(gguf_path: str) -> None:
+    """Delete a local GGUF file, guarded to configured model scan dirs."""
+    abs_path = os.path.abspath(gguf_path)
+    if not any(_path_within(abs_path, root) for root in _allowed_model_roots()):
+        raise HTTPException(status_code=400, detail="GGUF path is outside the configured model directories.")
+    if not os.path.isfile(abs_path):
+        raise HTTPException(status_code=404, detail="GGUF file not found on disk.")
+    os.remove(abs_path)
+
+
+def _allowed_model_roots() -> List[str]:
+    """Normalised directories where local model files may live (HF cache + extra scan dirs)."""
+    return [os.path.normcase(os.path.normpath(d))
+            for d in get_model_scan_dirs(os.getenv("HF_HOME") or "") + config.MODELS_EXTRA_SCAN_DIRS]
+
+
+def _path_within(path: str, root: str) -> bool:
+    """True when `path` is inside `root`. Handles Windows paths that reference WSL mounts
+    (e.g. `E:\\models\\...` matching a `/mnt/e/models` HF_HOME) by comparing drive letters.
+    Both sides are normalised with normcase before comparison (normcase lowercases on Windows)."""
+    norm_path = os.path.normcase(os.path.abspath(path))
+    norm_root = os.path.normcase(os.path.abspath(root))
+    if norm_path == norm_root or norm_path.startswith(norm_root + os.sep):
+        return True
+    # WSL-style mount: /mnt/e/models -> e:\models
+    import re as _re
+    m = _re.match(r"^/mnt/([a-z])(?:/(.*))?$", norm_root.replace("\\", "/"))
+    if m and len(norm_path) >= 2 and norm_path[1] == ":" and norm_path[0].lower() == m.group(1):
+        rest = (m.group(2) or "").replace("\\", "/").strip("/")
+        tail = norm_path[2:].replace("\\", "/").lstrip("/")
+        if not rest or tail == rest or tail.startswith(rest + "/"):
+            return True
+    return False
+
+
+def _delete_model_files(model_name: str) -> str:
+    """Delete a model's on-disk files. Returns a human-readable description of what was removed."""
+    meta = state.model_meta.get(model_name) or {}
+    local_path = meta.get("local_path")
+
+    # Local GGUF file registered via /pull (no HF repo id, path points at a file).
+    if _is_local_gguf_path(model_name) or (local_path and os.path.isfile(local_path)):
+        _delete_gguf_file(local_path or model_name)
+        return "Deleted local GGUF file."
+
+    # Repo id that resolves to a snapshot dir inside the configured cache root
+    # (registered local_path; works when HF_HOME is a WSL-style path like
+    # /mnt/e/models that does not exist natively on Windows). Delete the whole
+    # models--* repo dir (blobs included) when derivable, else just the snapshot.
+    if local_path and os.path.isdir(local_path):
+        if not any(_path_within(local_path, root) for root in _allowed_model_roots()):
+            raise HTTPException(status_code=400, detail="Snapshot path is outside the configured model directories.")
+        local_abs = os.path.normpath(os.path.abspath(local_path))
+        repo_root = os.path.dirname(local_abs)
+        if os.path.basename(os.path.dirname(repo_root)).startswith("models--") and os.path.isdir(repo_root):
+            shutil.rmtree(repo_root)
+        else:
+            shutil.rmtree(local_abs)
+        return "Deleted HF snapshot cache directory."
+
+    # Manifest-only entry: the snapshot dir was already removed but the models--*
+    # repo dir may still hold blobs/refs. Clean it up so /models stops rediscovering it.
+    if HF_REPO_ID_RE.match(model_name) and local_path:
+        candidate = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(local_path)), ".."))
+        if (os.path.basename(candidate).startswith("models--")
+                and any(_path_within(candidate, root) for root in _allowed_model_roots())
+                and os.path.isdir(candidate)):
+            shutil.rmtree(candidate)
+            return "Deleted HF snapshot cache directory."
+
+    if not HF_REPO_ID_RE.match(model_name):
+        raise HTTPException(status_code=400, detail="Model has no local files on this server's disk.")
+
+    # Derive the models--* cache directory from the configured cache root.
+    cache_root = os.path.normcase(os.path.normpath(os.path.abspath(
+        os.getenv("HF_HOME") or os.path.join(os.path.expanduser("~"), "ai-server-models"))))
+    repo_dir = os.path.join(cache_root, "hub", "models--" + model_name.replace("/", "--"))
+    if not any(_path_within(repo_dir, root) for root in _allowed_model_roots()):
+        raise HTTPException(status_code=400, detail="Refusing to delete a path outside the HF cache.")
+    if not os.path.isdir(repo_dir):
+        raise HTTPException(status_code=404, detail="No cached files found for this model.")
+    shutil.rmtree(repo_dir)
+    return "Deleted HF snapshot cache directory."
+
+
+@router.post(
+    "/models/delete",
+    summary="Delete local model files",
+    description=(
+        "Delete one or more local models from disk. Accepts `{\"models\": [\"name1\", \"name2\"]}`. "
+        "Evicts loaded models from the in-memory cache, removes HF snapshot cache directories "
+        "or local GGUF files, and unregisters the model. Returns per-model results."
+    ),
+    tags=["models"],
+    responses={
+        200: {"description": "Per-model delete results."},
+        400: {"description": "Missing 'models' field or invalid model name."},
+    },
+)
+async def delete_models(payload: Dict[str, Any]):
+    names = payload.get("models")
+    if isinstance(names, str):
+        names = [names]
+    if not names or not isinstance(names, list):
+        raise HTTPException(status_code=400, detail="Missing 'models' list")
+
+    results = []
+    for name in names:
+        entry: Dict[str, Any] = {"model": name, "deleted": False}
+        try:
+            # Evict from the in-memory cache first so no handle keeps files alive.
+            if name in state.model_cache:
+                state.model_cache.pop(name, None)
+            if state.current_model_name == name:
+                state.current_model = None
+                state.current_model_name = None
+            mcache.gpu_cleanup()
+
+            entry["detail"] = await asyncio.to_thread(_delete_model_files, name)
+            entry["deleted"] = True
+            state.model_meta.pop(name, None)
+            state.failed_loads.pop(name, None)
+            save_manifest()
+            config.log.info("Deleted model from disk: %s", name)
+        except HTTPException as e:
+            entry["detail"] = e.detail
+            config.log.warning("Delete model %s rejected: %s", name, e.detail)
+        except Exception as e:
+            entry["detail"] = str(e)
+            config.log.exception("Delete model %s failed", name)
+        results.append(entry)
+
+    return {"results": results}
 
 
 def _register_gguf(model_name: str) -> dict:
@@ -292,6 +756,9 @@ def _register_gguf(model_name: str) -> dict:
         "backend": "gguf_llama_cpp", "local_path": gguf_path,
         "size_bytes": os.path.getsize(gguf_path),
     }
+    # Persist immediately so the GGUF registration survives a server restart
+    # (load_manifest() re-hydrates state.model_meta on boot).
+    save_manifest()
     job_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat() + "Z"
     get_job_db().create_job({
@@ -304,7 +771,18 @@ def _register_gguf(model_name: str) -> dict:
     return {"status": "accepted", "job_id": job_id}
 
 
-async def _background_pull(job_id: str, model_name: str, quant: str, init: bool) -> None:
+def _download_size(info: Any, filename: Optional[str]) -> Optional[int]:
+    """Return the requested file sizes only when all are known."""
+    files = [s for s in (getattr(info, "siblings", []) or [])
+             if not filename or getattr(s, "rfilename", None) == filename]
+    sizes = [getattr(s, "size", None) for s in files]
+    if not sizes or any(size is None for size in sizes):
+        return None
+    return sum(size for size in sizes if size is not None) or None
+
+
+async def _background_pull(job_id: str, model_name: str, quant: str, init: bool,
+                           hf_file: Optional[str] = None) -> None:
     db = get_job_db()
     if not db.get_job(job_id):
         return
@@ -315,30 +793,48 @@ async def _background_pull(job_id: str, model_name: str, quant: str, init: bool)
     })
 
     try:
-        config.log.info("Pull start: %s (job=%s quant=%s)", model_name, job_id, quant)
-        cache_path = resolve_model_cache_path(model_name)
+        # For a single-file reference (owner/repo/file.gguf), split into the
+        # repo id and the path-in-repo filename. model_name stays as the full
+        # reference for cache-path / metadata bookkeeping.
+        repo_id = model_name
+        filename = hf_file
+        if hf_file:
+            repo_id = model_name[: -(len(hf_file) + 1)]  # strip "/<filename>"
+
+        config.log.info("Pull start: %s (job=%s quant=%s hf_file=%s)",
+                        model_name, job_id, quant, hf_file)
+        cache_path = resolve_model_cache_path(repo_id)
 
         size_bytes: Optional[int] = None
         try:
             if config.model_info is not None:
-                info = await asyncio.to_thread(config.model_info, model_name)
-                size_bytes = sum(getattr(s, "size", 0) or 0 for s in (getattr(info, "siblings", []) or []))
+                info = await asyncio.to_thread(config.model_info, repo_id, files_metadata=True)
+                size_bytes = _download_size(info, filename)
         except Exception:
             config.log.exception("Could not probe size for %s", model_name)
         db.update_job(job_id, {"total_bytes": size_bytes})
 
         await config.download_semaphore.acquire()
         try:
-            # Resume any incomplete blobs (huggingface_hub continues .incomplete files).
-            # local_dir_use_symlinks=False forces file copies instead of symlinks,
-            # avoiding WinError 1314 on Windows (no admin/Developer Mode needed).
-            dl_task = asyncio.create_task(
-                asyncio.to_thread(
-                    config.snapshot_download,
-                    repo_id=model_name,
-                    local_dir_use_symlinks=False,
+            if filename:
+                # Single-file pull (e.g. unsloth/Muse-Glimmer-30B-GGUF/file.gguf)
+                dl_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        config.hf_hub_download,
+                        repo_id=repo_id,
+                        filename=filename,
+                    )
                 )
-            )
+            else:
+                # Whole-repo pull. local_dir_use_symlinks=False forces file copies
+                # instead of symlinks, avoiding WinError 1314 on Windows.
+                dl_task = asyncio.create_task(
+                    asyncio.to_thread(
+                        config.snapshot_download,
+                        repo_id=model_name,
+                        local_dir_use_symlinks=False,
+                    )
+                )
             while not dl_task.done():
                 await asyncio.sleep(2)
                 downloaded = calculate_downloaded_bytes(cache_path)
@@ -353,8 +849,8 @@ async def _background_pull(job_id: str, model_name: str, quant: str, init: bool)
         if size_bytes is None:
             try:
                 if config.model_info is not None:
-                    info = await asyncio.to_thread(config.model_info, model_name)
-                    size_bytes = sum(getattr(s, "size", 0) or 0 for s in (getattr(info, "siblings", []) or []))
+                    info = await asyncio.to_thread(config.model_info, repo_id, files_metadata=True)
+                    size_bytes = _download_size(info, filename)
             except Exception:
                 pass
 

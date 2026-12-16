@@ -1000,3 +1000,47 @@ Phase 1 (v1.0) complete when:
 - Keep `app.py` single-file for core logic; `database.py` is acceptable separation
 - All changes backward-compatible (no breaking API changes)
 - Update `.github/copilot-instructions.md` with new patterns as implemented
+
+---
+
+## Appendix — Advanced Quantization Groundwork (Issue #5)
+
+Scope: lay the config surface + guarded hooks for EXL2 / AWQ-style loading and
+INT8/INT4 KV-cache. Running a 250k-context 30B MoE end-to-end on the 16GB
+RTX 4090 Mobile is a separate research exercise, not wired here.
+
+### What exists today (transformers fallback)
+- `device_map="auto"` + `max_memory` (GPU capped by `MAX_GPU_MEMORY`=12GiB,
+  CPU pool `MAX_CPU_MEMORY`=48GiB) — layer-splits across GPU + system RAM.
+- NF4 4-bit (`BitsAndBytesConfig(load_in_4bit=True, ...)`)
+- `PYTORCH_ALLOC_CONF=expandable_segments:True` set in `config.py` before torch.
+- vLLM stays the default engine where installed; transformers is the fallback.
+
+### Added in `feat/issue2-memory-split-issue5-quant`
+- `TRANSFORMERS_QUANT` env (`auto|nf4|fp16|awq|exl2`, default `auto`) →
+  `quant.should_quantize()` decision surface.
+- `KV_CACHE_DTYPE` env (`int8|float8`, default unset) → `quant.kv_cache_dtype_kwargs()`
+  passed guarded into transformers `generate()` (chat streaming + non-streaming).
+- Defaults aligned for the target GPU: `MAX_CACHE_MODELS=1`, `MAX_CPU_MEMORY=48GiB`.
+
+### AWQ — wired (2026-10-11)
+AWQ (`autoawq` + transformers `AwqConfig`) is now an optional dependency of
+this server and the load path is wired end-to-end:
+1. `autoawq` added to `requirements.txt` (lazy-import guard in `config.py`,
+   pattern matching vllm/bitsandbytes — `config.autoawq_available`).
+2. `_load_transformers` honors `TRANSFORMERS_QUANT=awq`: engages
+   `AwqConfig(bits=4, zero_point=True, version="gemm")` against the repo's
+   pre-quantized `.safetensors` when both the engine and `AwqConfig` are
+   present; otherwise logs a warning and falls back to the auto NF4 decision
+   (non-breaking).
+3. Proven: `config.autoawq_available = True`, `AwqConfig` import OK in the
+   WSL venv; unit tests cover the decision surface + degradation path.
+
+### EXL2 — not bundled (integration point only)
+EXL2 (`exllamav2`) is NOT a dependency of this server. Wiring it later means:
+1. Add `exllamav2` as an optional dep (lazy-import guard like vllm).
+2. A loader backend (mirror the `_load_transformers` pattern) that reads
+   `TRANSFORMERS_QUANT=exl2` and dispatches to the engine.
+
+Until then `TRANSFORMERS_QUANT=exl2` logs a warning and falls back to the
+auto NF4 decision (non-breaking).

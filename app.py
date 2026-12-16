@@ -1,5 +1,8 @@
 import os
 import sys
+import time
+from collections import deque
+from datetime import datetime, timezone
 
 # Add src/ to path so all modules import unchanged
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
@@ -9,7 +12,9 @@ import config  # noqa: F401 — env setup and backend imports run at import time
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
-from database import init_job_database
+from database import init_job_database, get_job_db
+from auth import init_auth_store
+from auth_middleware import AuthMiddleware
 from loader import load_manifest
 from routes.chat import router as chat_router
 from routes.models import router as models_router
@@ -17,13 +22,16 @@ from routes.jobs import router as jobs_router
 from routes.system import router as system_router
 from routes.ollama import router as ollama_router
 from routes.siblings import router as siblings_router
+from routes.v1 import router as v1_router
+from routes.auth import router as auth_router
+from routes.scene_evaluations import router as scene_evaluations_router
 
 # Absolute path to the static UI folder (next to this file)
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 app = FastAPI(
     title="Private AI Inference Server",
-    version="1.0.0",
+    version="1.1.0",
     description=(
         "GPU-optimized FastAPI server for serving Hugging Face LLMs with explicit "
         "download control, automatic quantization, and intelligent caching.\n\n"
@@ -48,6 +56,35 @@ app = FastAPI(
     ],
 )
 
+request_events = deque(maxlen=500)
+
+
+@app.middleware("http")
+async def record_request(request: Request, call_next):
+    """Keep a bounded, body-free record of completed HTTP requests."""
+    if request.url.path.startswith("/monitor/"):
+        return await call_next(request)
+    started = time.monotonic()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    finally:
+        request_events.append({
+            "time": datetime.now(timezone.utc).isoformat(),
+            "method": request.method,
+            "path": request.url.path,
+            "status": status_code,
+            "duration_ms": round((time.monotonic() - started) * 1000, 1),
+        })
+
+
+@app.get("/monitor/requests", tags=["system"])
+async def monitor_requests():
+    """Return recent completed requests without query strings or bodies."""
+    return {"requests": list(request_events)}
+
 
 @app.exception_handler(Exception)
 async def unhandled_exception_handler(request: Request, exc: Exception):
@@ -62,14 +99,20 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
 
 
 init_job_database("jobs.db")
+get_job_db().interrupt_scene_evaluations()
+init_auth_store(get_job_db().db_path)
 load_manifest()
 
+app.add_middleware(AuthMiddleware)
+app.include_router(auth_router)
+app.include_router(scene_evaluations_router)
 app.include_router(chat_router)
 app.include_router(models_router)
 app.include_router(jobs_router)
 app.include_router(system_router)
 app.include_router(ollama_router)
 app.include_router(siblings_router)
+app.include_router(v1_router)
 
 
 @app.get("/", include_in_schema=False)
@@ -82,4 +125,28 @@ async def index():
 if os.path.isdir(STATIC_DIR):
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-# Run: uvicorn app:app --host 0.0.0.0 --port 8005
+
+def _main() -> None:
+    """Entry point for the packaged binary (`ai-server.exe`) and direct runs.
+
+    Starts uvicorn serving the FastAPI app. Port/host come from environment
+    variables (or `--port`/`--host` CLI args) so the installer/service can
+    launch the server standalone without a terminal.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Private AI Inference Server")
+    parser.add_argument("--host", default=os.getenv("HOST", "0.0.0.0"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8005")))
+    args = parser.parse_args()
+    app.state.bind_host = args.host
+    app.state.bind_port = args.port
+
+    import uvicorn
+
+    config.log.info("Starting Private AI server on %s:%s", args.host, args.port)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+
+
+if __name__ == "__main__":
+    _main()

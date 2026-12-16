@@ -9,6 +9,64 @@ import state
 import model_cache as mcache
 import gguf as gguf_backend
 
+from quant import should_quantize, kv_cache_dtype_kwargs, build_max_memory
+from long_context import long_context_kwargs, effective_max_context
+
+
+# ---------------------------------------------------------------------------
+# Long-context load-time helpers
+# ---------------------------------------------------------------------------
+
+def _apply_long_context(config_obj) -> None:
+    """Extend a model config's context window in place (RoPE scaling).
+
+    Roadmap goal: serve very large context (default 250000 tokens) on a small
+    GPU via layer-splitting + quantized KV-cache. When the configured
+    ``MAX_CONTEXT_LENGTH`` exceeds the model's native ``max_position_embeddings``
+    we raise it to the configured value and enable linear RoPE scaling so
+    positional indices beyond native length stay numerically bounded.
+
+    Mutates config_obj in place; never raises.
+    """
+    attrs = set(getattr(config_obj, "__dict__", {}).keys())
+    if "max_position_embeddings" not in attrs:
+        return
+    native = getattr(config_obj, "max_position_embeddings", None) or 4096
+    target = int(getattr(config, "MAX_CONTEXT_LENGTH", 250000))
+    # Never shrink below native; only extend when configured target is larger.
+    if target <= native:
+        return
+    try:
+        config_obj.max_position_embeddings = target
+        # Linear RoPE scaling so longer-than-native sequences stay bounded;
+        # skip if the model already defines rope_scaling.
+        if not getattr(config_obj, "rope_scaling", None):
+            rope = getattr(config_obj, "rope_theta", None)
+            config_obj.rope_scaling = {
+                "type": "linear",
+                "factor": max(1.0, target / max(1, native)),
+            }
+            if rope:
+                config_obj.rope_theta = rope
+        config.log.info(
+            "Long-context: extended %s max_position_embeddings %s -> %s (rope_scaling=%s)",
+            getattr(config_obj, "model_type", "?"), native, target,
+            config_obj.rope_scaling,
+        )
+    except Exception:
+        config.log.warning("Long-context extension failed for %s", getattr(config_obj, "model_type", "?"))
+
+
+def _long_context_load_kwargs(model_class_path: str) -> dict:
+    """Build the ``attn_implementation`` kwarg for from_pretrained.
+
+    ``sdpa`` (torch-built-in) is the default memory-efficient attention; it is
+    supported by all modern decoder architectures. ``flash_attention_2`` is used
+    only when explicitly requested (requires the optional flash-attn package).
+    """
+    return long_context_kwargs()
+
+
 MANIFEST_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models_manifest.json")
 
 # ---------------------------------------------------------------------------
@@ -110,6 +168,9 @@ def extract_text_from_pipeline_result(val: Any) -> str:
 # ---------------------------------------------------------------------------
 
 def _probe_model_size(model_name: str) -> Optional[int]:
+    # Local files / paths are not valid HF repo ids — skip the Hub probe.
+    if _looks_like_local_path(model_name):
+        return None
     try:
         if config.hf_hub_available and config.model_info is not None:
             info = config.model_info(model_name)
@@ -122,10 +183,55 @@ def _probe_model_size(model_name: str) -> Optional[int]:
     return None
 
 
+def _looks_like_local_path(name: str) -> bool:
+    """True if the model id is a local file/path rather than a HF repo id."""
+    if not isinstance(name, str):
+        return True
+    s = name
+    # Windows drive path, backslash, or an existing file => local
+    if "\\" in s or ":" in s or os.path.isfile(s):
+        return True
+    if s.lower().endswith(".gguf"):
+        return True
+    return False
+
+
+def _prefer_best_quant_file(local_path: str) -> str:
+    """Upgrade a resolved GGUF path to the highest-quality quant if the
+    directory holds several quants (manifest may pin Q2_K; user rejected Q2_K —
+    the MoE cache targets Q4_K_M). If the path is a dir, pick best; if a file,
+    scan its dir for better siblings."""
+    try:
+        from moe_server import pick_best_gguf
+        if os.path.isdir(local_path):
+            cands = [os.path.join(local_path, f) for f in os.listdir(local_path)
+                     if _is_inference_gguf(f)]
+        else:
+            d = os.path.dirname(local_path)
+            cands = [os.path.join(d, f) for f in os.listdir(d)
+                     if _is_inference_gguf(f)]
+        if cands:
+            return pick_best_gguf(cands)
+    except Exception:
+        config.log.debug("prefer-best-quant fallback to given path", exc_info=True)
+    return local_path
+
+
+def _is_inference_gguf(filename: str) -> bool:
+    """Exclude auxiliary vision projectors and draft heads from model selection."""
+    name = os.path.basename(filename).lower()
+    return name.endswith(".gguf") and not name.startswith(("mmproj", "mtp-"))
+
+
+def _is_hf_lock_path(path: str) -> bool:
+    """Identify Hugging Face lock directories, which never contain model weights."""
+    return ".locks" in os.path.normpath(path).replace("\\", "/").lower().split("/")
+
+
 def _resolve_local_path(model_name: str) -> Optional[str]:
     local_path = state.model_meta.get(model_name, {}).get("local_path")
-    if local_path:
-        return local_path
+    if local_path and not _is_hf_lock_path(local_path):
+        return _prefer_best_quant_file(local_path)
 
     # Try HF hub resolution first (works when HF_HOME matches the cache location)
     if config.hf_hub_available and config.snapshot_download is not None:
@@ -140,6 +246,7 @@ def _resolve_local_path(model_name: str) -> Optional[str]:
     hf_home = os.getenv("HF_HOME", os.path.join(os.path.expanduser("~"), ".cache", "huggingface"))
     cache_dir_name = f"models--{model_name.replace('/', '--')}"
     for root, dirs, _ in os.walk(hf_home):
+        dirs[:] = [directory for directory in dirs if directory.lower() != ".locks"]
         for entry in dirs:
             if entry == cache_dir_name:
                 cache_root = os.path.join(root, entry)
@@ -185,24 +292,14 @@ def _try_vllm(model_name: str, local_path: str) -> bool:
             trust_remote_code=True,
             max_model_len=32768,
         )
-        mcache.cache_model(model_name, "vllm", mdl, extra_meta={"load_duration_ns": time.time_ns() - start_ns})
+        mcache.cache_model(model_name, "vllm", mdl, extra_meta={
+            "load_duration_ns": time.time_ns() - start_ns, "local_path": local_path,
+        })
         return True
     except Exception:
         config.log.exception("vLLM failed for %s, trying next backend", model_name)
         mcache.record_failed_load(model_name)
         return False
-
-
-def _build_max_memory() -> dict:
-    """Build the max_memory dict for layer-splitting GPU/CPU offload."""
-    mm: dict = {}
-    if config.torch is not None and config.torch.cuda.is_available():
-        try:
-            mm[0] = config.MAX_GPU_MEMORY
-        except Exception:
-            pass
-    mm["cpu"] = config.MAX_CPU_MEMORY
-    return mm
 
 
 def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[int]) -> None:
@@ -214,17 +311,63 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
 
     device = 0 if (config.torch is not None and config.torch.cuda.is_available()) else -1
     config.log.info("Loading with transformers (device=%s, max_memory=%s): %s",
-                    device, _build_max_memory(), model_name)
+                    device, build_max_memory(), model_name)
     start_ns = time.time_ns()
 
     preferred_quant = state.model_meta.get(model_name, {}).get("preferred_quantized")
-    should_q4 = bool(preferred_quant) if preferred_quant is not None else (
-        config.bitsandbytes_available and device >= 0
-        and size_bytes is not None and size_bytes >= config.Q4_THRESHOLD_BYTES
+    forced_quant = getattr(config, "TRANSFORMERS_QUANT", "auto").strip().lower()
+
+    # AWQ path — pre-quantized 4-bit weights via autoawq's AwqConfig, wired
+    # end-to-end when the engine + a quantized checkpoint are available.
+    # Degrades to the auto NF4 decision when either is missing (non-breaking).
+    if forced_quant == "awq":
+        if getattr(config, "autoawq_available", False) and getattr(config, "awq_config_available", False):
+            try:
+                config.log.info("AWQ load for %s (pre-quantized 4-bit)", model_name)
+                awq_cfg = config.AwqConfig(bits=4, zero_point=True, version="gemm")
+                model = config.AutoModelForCausalLM.from_pretrained(
+                    local_path, quantization_config=awq_cfg, device_map="auto",
+                    trust_remote_code=True, local_files_only=True,
+                )
+                tok = config.AutoTokenizer.from_pretrained(
+                    local_path, use_fast=False, trust_remote_code=True, local_files_only=True)
+                if tok.pad_token is None:
+                    tok.pad_token = tok.eos_token
+                pipe = config.pipeline("text-generation", model=model, tokenizer=tok,
+                                       device=0, token=os.environ.get("HUGGINGFACE_TOKEN"))
+                quantized = True
+                config.log.info("AWQ load succeeded for %s", model_name)
+            except Exception:
+                config.log.exception("AWQ load failed for %s; falling back to auto", model_name)
+        else:
+            config.log.warning(
+                "TRANSFORMERS_QUANT=awq requested but autoawq/AwqConfig unavailable "
+                "— falling back to auto (NF4). Install autoawq to enable AWQ."
+            )
+
+    should_q4 = should_quantize(
+        forced_quant, preferred_quant,
+        bool(config.bitsandbytes_available), device, size_bytes,
     )
 
     pipe = None
     quantized = False
+
+    # Long-context: load the model config once so we can extend its context
+    # window (RoPE scaling / max_position_embeddings) and pass the memory-
+    # efficient attention implementation into every from_pretrained call.
+    lc_cfg = None
+    try:
+        lc_cfg = config.AutoConfig.from_pretrained(
+            local_path, trust_remote_code=True, local_files_only=True,
+        )
+        _apply_long_context(lc_cfg)
+    except Exception:
+        config.log.warning(
+            "Could not pre-load config for long-context extension of %s", model_name,
+        )
+    lc_kwargs = _long_context_load_kwargs(local_path)
+    _cfg_kwarg = {} if lc_cfg is None else {"config": lc_cfg, "attn_implementation": lc_kwargs.get("attn_implementation", "sdpa")}
 
     if should_q4:
         try:
@@ -236,8 +379,9 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
             config.log.info("4-bit (NF4) load for %s (layer-split GPU/CPU)", model_name)
             model = config.AutoModelForCausalLM.from_pretrained(
                 local_path, quantization_config=bnb_cfg, device_map="auto",
-                max_memory=_build_max_memory(),
+                max_memory=build_max_memory(),
                 trust_remote_code=True, local_files_only=True,
+                **_cfg_kwarg,
             )
             tok = config.AutoTokenizer.from_pretrained(local_path, use_fast=False,
                                                         trust_remote_code=True, local_files_only=True)
@@ -255,8 +399,9 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
                 config.log.info("GPU fp16 load for %s (layer-split GPU/CPU)", model_name)
                 model = config.AutoModelForCausalLM.from_pretrained(
                     local_path, device_map="auto", torch_dtype=config.torch.float16,
-                    max_memory=_build_max_memory(),
+                    max_memory=build_max_memory(),
                     trust_remote_code=True, local_files_only=True,
+                    **_cfg_kwarg,
                 )
                 tok = config.AutoTokenizer.from_pretrained(local_path, use_fast=False,
                                                             trust_remote_code=True, local_files_only=True)
@@ -289,18 +434,22 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
                         local_path, trust_remote_code=True, local_files_only=True,
                     )
                     model_kwargs: dict = {"config": cfg, "trust_remote_code": True, "local_files_only": True}
+                    # Long-context: extend this custom-arch config the same way and
+                    # request the memory-efficient attention implementation.
+                    _apply_long_context(cfg)
+                    model_kwargs["attn_implementation"] = lc_kwargs.get("attn_implementation", "sdpa")
                     if should_q4:
                         model_kwargs["quantization_config"] = config.BitsAndBytesConfig(
                             load_in_4bit=True, bnb_4bit_use_double_quant=True,
                             bnb_4bit_quant_type="nf4", bnb_4bit_compute_dtype=config.torch.float16,
                         )
                         model_kwargs["device_map"] = "auto"
-                        model_kwargs["max_memory"] = _build_max_memory()
+                        model_kwargs["max_memory"] = build_max_memory()
                         quantized = True
                     else:
                         model_kwargs["torch_dtype"] = config.torch.float16
                         model_kwargs["device_map"] = "auto"
-                        model_kwargs["max_memory"] = _build_max_memory()
+                        model_kwargs["max_memory"] = build_max_memory()
                     model = config.AutoModelForCausalLM.from_pretrained(local_path, **model_kwargs)
                     tok = config.AutoTokenizer.from_pretrained(
                         local_path, use_fast=False, trust_remote_code=True, local_files_only=True,
@@ -324,7 +473,8 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
                                    trust_remote_code=True, local_files_only=True,
                                    token=os.environ.get("HUGGINGFACE_TOKEN"))
 
-    extra: dict = {"load_duration_ns": time.time_ns() - start_ns, "quantized": quantized}
+    extra: dict = {"load_duration_ns": time.time_ns() - start_ns, "quantized": quantized,
+                   "local_path": local_path}
     if size_bytes is not None:
         extra["size_bytes"] = size_bytes
     mcache.cache_model(model_name, "transformers_pipeline", pipe, extra_meta=extra)
@@ -333,6 +483,33 @@ def _load_transformers(model_name: str, local_path: str, size_bytes: Optional[in
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------
+
+def _prepare_gguf_compat_path(model_name: str, gguf_path: str) -> str:
+    """Convert Ollama's GLM-4.7 Flash metadata for this llama.cpp runtime.
+
+    Keep Ollama's source blob immutable and cache the converted GGUF under
+    HF_HOME so subsequent model loads do not repeat the metadata rewrite.
+    """
+    if "glm-4.7-flash" not in model_name.lower():
+        return gguf_path
+
+    source_path = os.path.abspath(gguf_path)
+    cache_root = os.getenv("HF_HOME") or os.path.join(
+        os.path.expanduser("~"), ".cache", "huggingface"
+    )
+    converted_dir = os.path.join(cache_root, "private-ai-server", "converted")
+    os.makedirs(converted_dir, exist_ok=True)
+    source_name = os.path.basename(source_path)
+    if source_name.lower().endswith(".gguf"):
+        source_name = source_name[:-5]
+    converted_path = os.path.join(converted_dir, f"{source_name}.deepseek2.gguf")
+
+    if not os.path.isfile(converted_path):
+        from glm_gguf_compat import convert_glm_ollama_gguf
+        config.log.info("Converting Ollama GLM GGUF metadata for llama.cpp: %s", source_path)
+        convert_glm_ollama_gguf(source_path, converted_path)
+    return converted_path
+
 
 def load_model(model_name: str) -> None:
     mcache.gpu_cleanup()
@@ -375,8 +552,30 @@ def load_model(model_name: str) -> None:
             f"Model '{model_name}' not downloaded. POST /pull {{\"model\":\"{model_name}\"}}"
         )
 
-    if _try_vllm(model_name, local_path):
-        return
+    # Resolve GGUF snapshots before selecting a backend; local GGUF files go to
+    # llama.cpp, so don't try vLLM on them first. The manifest stores the snapshot
+    # *directory* as local_path (backend=None), which
+    # neither matches the gguf_llama_cpp backend check nor ends with .gguf,
+    # so GGUF models fell through to the Transformers path and failed on the
+    # missing config.json. Resolve the file and mark the backend explicitly.
+    if os.path.isdir(local_path):
+        # Resolve a snapshot directory to the best .gguf file inside it. Prefer
+        # the highest-quality quant, not the first file alphabetically (Q2_K
+        # sorts before Q4_K_M but is the lower-quality fallback the user
+        # rejected — the MoE expert cache runs Q4_K_M).
+        from moe_server import pick_best_gguf
+        gguf_candidates = [
+            os.path.join(local_path, f)
+            for f in os.listdir(local_path)
+            if _is_inference_gguf(f)
+        ]
+        if gguf_candidates:
+            local_path = pick_best_gguf(gguf_candidates)
+            state.model_meta[model_name] = {
+                **state.model_meta.get(model_name, {}),
+                "local_path": local_path,
+                "backend": "gguf_llama_cpp",
+            }
 
     is_gguf = (
         state.model_meta.get(model_name, {}).get("backend") == "gguf_llama_cpp"
@@ -387,12 +586,16 @@ def load_model(model_name: str) -> None:
     # For local .gguf files, try llama-cpp first since Transformers can't read them,
     # but still surface a clear error if it fails (no Transformers fallback for GGUF).
     if is_gguf:
+        local_path = _prepare_gguf_compat_path(model_name, local_path)
         try:
             gguf_backend.load_gguf(model_name, local_path)
             return
         except Exception:
             mcache.record_failed_load(model_name)
             raise
+
+    if _try_vllm(model_name, local_path):
+        return
 
     try:
         _load_transformers(model_name, local_path, size_bytes)
