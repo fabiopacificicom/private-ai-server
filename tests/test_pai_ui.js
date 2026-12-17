@@ -62,5 +62,34 @@ vm.runInContext(routing, context);
   pipelineContext.els.message.value = 'Another teapot';
   await pipelineContext.generateText3D();
   assert.deepEqual(requests[1], { prompt: 'Another teapot' });
+
+  const shortcutElements = {
+    settingsPanel: { hidden: true },
+    monitorPanel: { hidden: true },
+    monitorServerLogCard: { scrollIntoView() { this.scrolled = true; } },
+  };
+  shortcutElements.settingsToggle = { click() { shortcutElements.settingsPanel.hidden = false; } };
+  shortcutElements.monitorToggle = { click() { shortcutElements.monitorPanel.hidden = false; } };
+  shortcutElements.settingsClose = { click() { shortcutElements.settingsPanel.hidden = true; } };
+  shortcutElements.monitorClose = { click() { shortcutElements.monitorPanel.hidden = true; } };
+  let onHashChange;
+  const shortcutWindow = {
+    location: { hash: '#pai-server-logs', pathname: '/', search: '' },
+    addEventListener(name, callback) { if (name === 'hashchange') onHashChange = callback; },
+  };
+  const shortcutContext = vm.createContext({
+    window: shortcutWindow,
+    document: { getElementById: (id) => shortcutElements[id] },
+    history: { replaceState() { shortcutWindow.location.hash = ''; } },
+  });
+  vm.runInContext(source.slice(source.indexOf('function openDesktopShortcut()')), shortcutContext);
+  assert.equal(shortcutElements.monitorPanel.hidden, false);
+  assert.equal(shortcutElements.monitorServerLogCard.scrolled, true);
+  assert.equal(shortcutWindow.location.hash, '');
+  shortcutWindow.location.hash = '#pai-settings';
+  onHashChange();
+  assert.equal(shortcutElements.settingsPanel.hidden, false);
+  assert.equal(shortcutElements.monitorPanel.hidden, true);
+  assert.equal(shortcutWindow.location.hash, '');
   console.log('PAI UI routing tests passed');
 })().catch((error) => { console.error(error); process.exitCode = 1; });

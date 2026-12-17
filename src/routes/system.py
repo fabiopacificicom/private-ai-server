@@ -15,6 +15,28 @@ from routes.scene_evaluations import evaluation_running
 
 router = APIRouter()
 
+
+def _read_server_log_tail() -> dict:
+    """Read a bounded tail of the server's own log."""
+    limit = 64 * 1024
+    with open(config.SERVER_LOG_FILE, "rb") as logfile:
+        logfile.seek(0, os.SEEK_END)
+        size = logfile.tell()
+        logfile.seek(max(0, size - limit))
+        tail = logfile.read(limit)
+    return {"text": tail.decode("utf-8", errors="replace"), "truncated": size > limit}
+
+
+@router.get("/monitor/logs", tags=["system"])
+async def monitor_logs():
+    """Return the recent server log to authenticated administrators."""
+    try:
+        return await asyncio.to_thread(_read_server_log_tail)
+    except OSError as exc:
+        config.log.exception("Could not read the server log")
+        raise HTTPException(status_code=503, detail="Server log is unavailable") from exc
+
+
 @router.get("/network/nodes", tags=["system"])
 async def network_nodes():
     """Return health of explicitly configured local peers, without routing workloads."""

@@ -1,5 +1,6 @@
 import gc
 import os
+import tempfile
 import logging
 from logging.handlers import RotatingFileHandler
 import time
@@ -200,7 +201,8 @@ def _create_log_file_handler(path: str, max_bytes: int = 10 * 1024 * 1024,
                                encoding="utf-8")
 
 
-_file = _create_log_file_handler("/tmp/ai-server-8005.log")
+SERVER_LOG_FILE = os.path.join(tempfile.gettempdir(), "ai-server-8005.log")
+_file = _create_log_file_handler(SERVER_LOG_FILE)
 _file.setFormatter(logging.Formatter(
     fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",

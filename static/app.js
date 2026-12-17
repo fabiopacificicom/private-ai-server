@@ -218,7 +218,7 @@ function renderIcons() {
     } catch (error) { loginStatus.textContent = 'Sign in failed: ' + error.message; }
   });
   document.getElementById('adminLogout').addEventListener('click', async () => {
-    try { await adminFetch('/auth/logout', { method: 'POST' }); keyOutput.textContent = ''; await loadAdmin(); refreshModels(); }
+    try { await adminFetch('/auth/logout', { method: 'POST' }); window.dispatchEvent(new Event('pai-admin-logout')); keyOutput.textContent = ''; await loadAdmin(); refreshModels(); }
     catch (error) { keyOutput.textContent = 'Sign out failed: ' + error.message; }
   });
   document.getElementById('createKey').addEventListener('click', async () => {
@@ -616,6 +616,8 @@ function updateWelcome() {
   const toggle = document.getElementById('monitorToggle');
   const live = document.getElementById('monitorLive');
   const logs = document.getElementById('monitorLogs');
+  const serverLogs = document.getElementById('monitorServerLogs');
+  const signIn = document.getElementById('monitorSignIn');
   const gpu = document.getElementById('monitorGpu');
   const fit = document.getElementById('monitorFit');
   const loaded = document.getElementById('monitorModels');
@@ -630,6 +632,7 @@ function updateWelcome() {
   let resources = null;
   let timer = null;
   let refreshing = false;
+  let logGeneration = 0;
   let generation = 0;
 
   function renderChart(device) {
@@ -703,12 +706,18 @@ function updateWelcome() {
   async function refresh() {
     if (refreshing || panel.hidden) return;
     refreshing = true;
+    const generation = logGeneration;
     try {
       const requests = [fetch('/monitor/resources')];
-      if (live.checked) requests.push(fetch('/auth/requests'));
+      if (live.checked) requests.push(fetch('/auth/requests'), fetch('/monitor/logs'));
       const responses = await Promise.all(requests);
-      if (responses.some((response) => response.status === 401)) throw new Error('Sign in through Settings to view monitoring.');
-      if (responses.some((response) => !response.ok)) throw new Error('Monitor request failed');
+      if (panel.hidden || generation !== logGeneration) return;
+      if (responses.some((response) => response.status === 401)) {
+        signIn.hidden = false;
+        throw new Error('Sign in through Settings to view monitoring.');
+      }
+      signIn.hidden = true;
+      if (!responses[0].ok || (responses[1] && !responses[1].ok)) throw new Error('Monitor request failed');
       resources = await responses[0].json();
       renderChart(resources.error ? null : resources.devices[0]);
       gpu.textContent = resources.error ? 'GPU monitoring error: ' + resources.error :
@@ -737,11 +746,24 @@ function updateWelcome() {
           (r.output_tokens == null ? '?' : r.output_tokens)).join('\n') || 'No requests yet.';
         logs.scrollTop = logs.scrollHeight;
       }
+      if (live.checked && responses[2]) {
+        if (!responses[2].ok) {
+          serverLogs.textContent = 'Server log unavailable (HTTP ' + responses[2].status + ').';
+        } else {
+          const tail = await responses[2].json();
+          if (panel.hidden || generation !== logGeneration) return;
+          const follow = serverLogs.scrollHeight - serverLogs.scrollTop - serverLogs.clientHeight < 24;
+          serverLogs.textContent = (tail.truncated ? '[Earlier log output omitted]\n' : '') + (tail.text || 'No server log entries yet.');
+          if (follow) serverLogs.scrollTop = serverLogs.scrollHeight;
+        }
+      }
     } catch (error) {
+      if (panel.hidden || generation !== logGeneration) return;
       gpu.textContent = 'Monitor unavailable: ' + error.message;
+      serverLogs.textContent = 'Server log unavailable: ' + error.message;
       renderChart(null);
     } finally {
-      refreshing = false;
+      if (generation === logGeneration) refreshing = false;
     }
   }
 
@@ -749,15 +771,19 @@ function updateWelcome() {
     const opening = ++generation;
     panel.hidden = false;
     toggle.setAttribute('aria-expanded', 'true');
+    signIn.hidden = true;
+    serverLogs.textContent = 'Loading…';
+    await refresh();
+    if (panel.hidden || opening !== generation) return;
+    timer = setInterval(refresh, 2000);
     try {
       const response = await fetch('/models');
       if (!response.ok) throw new Error('Model list request failed');
       models = (await response.json()).models || [];
+      if (!panel.hidden && opening === generation) renderFit();
     } catch (error) {
-      fit.textContent = 'Model list unavailable: ' + error.message;
+      if (!panel.hidden && opening === generation) fit.textContent = 'Model list unavailable: ' + error.message;
     }
-    await refresh();
-    if (!panel.hidden && opening === generation) timer = setInterval(refresh, 2000);
   }
   function close() {
     generation++;
@@ -767,6 +793,9 @@ function updateWelcome() {
     renderChart(null);
     clearInterval(timer);
     timer = null;
+    logGeneration++;
+    refreshing = false;
+    serverLogs.textContent = '';
   }
   toggle.addEventListener('click', () => panel.hidden ? open() : close());
   document.getElementById('monitorClose').addEventListener('click', close);
@@ -778,6 +807,15 @@ function updateWelcome() {
     }
   });
   live.addEventListener('change', () => { if (live.checked) refresh(); });
+  window.addEventListener('pai-admin-logout', () => {
+    logGeneration++;
+    refreshing = false;
+    serverLogs.textContent = '';
+  });
+  signIn.addEventListener('click', () => {
+    close();
+    if (document.getElementById('settingsPanel').hidden) document.getElementById('settingsToggle').click();
+  });
   els.model.addEventListener('change', renderFit);
 })();
 
@@ -2971,3 +3009,24 @@ function init() {
 
 // Start
 init();
+
+function openDesktopShortcut() {
+  const shortcuts = {
+    '#pai-settings': ['settingsPanel', 'settingsToggle'],
+    '#pai-server-logs': ['monitorPanel', 'monitorToggle'],
+  };
+  const shortcut = shortcuts[window.location.hash];
+  if (!shortcut) return;
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  if (shortcut[0] === 'monitorPanel' && !document.getElementById('settingsPanel').hidden) {
+    document.getElementById('settingsClose').click();
+  }
+  if (shortcut[0] === 'settingsPanel' && !document.getElementById('monitorPanel').hidden) {
+    document.getElementById('monitorClose').click();
+  }
+  if (document.getElementById(shortcut[0]).hidden) document.getElementById(shortcut[1]).click();
+  if (shortcut[0] === 'monitorPanel') document.getElementById('monitorServerLogCard').scrollIntoView({ block: 'start' });
+}
+
+window.addEventListener('hashchange', openDesktopShortcut);
+openDesktopShortcut();

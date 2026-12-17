@@ -2,7 +2,7 @@
 
 ## Project Status
 
-**Current Version**: v1.1.0 (Local Inference Orchestrator — production-ready)
+**Current Version**: v1.2.1 (desktop startup and tray lifecycle release)
 
 **Phase 1 Achievement**: ✅ ALL TASKS COMPLETED
 
@@ -23,6 +23,13 @@
 - ✅ Single-command release packaging (`scripts/package-release.ps1` / `.sh`)
 - ✅ Chat UI redesigned to match the setup wizard (dark theme, collapsible sidebar)
 - ✅ Case-study screenshots + updated README / ADR / CHANGELOG
+
+**Desktop Reliability Milestone (v1.2.1)**: ✅ COMPLETED
+
+- ✅ Reliable service detection and a responsive startup flow
+- ✅ Close to tray, restore, settings, web UI, and authenticated server-log shortcuts
+- ✅ Quit while keeping the server running, or stop and restart it through configured controls
+- ✅ Optional Windows sign-in startup; supports configured WSL, service, and Docker commands
 
 **Web UI Milestone (post-v1.1.0)**: ✅ COMPLETED (`feature/webui-catalog-picker-context-panel`, tag `v1.2.0`)
 
@@ -1121,6 +1128,11 @@ See `CONTRIBUTING.md` for development workflow.
 ---
 
 ## Changelog
+
+### v1.2.1 — Desktop startup and tray lifecycle
+
+- Fixed desktop service detection and added close-to-tray with native actions.
+- Added configurable server start/stop controls, optional sign-in startup, and an administrator-only server-log panel.
 
 ### v1.1.0+ (post-release — performance core, ecosystem API, 3D pipeline & Web UI milestone; branch `feature/webui-catalog-picker-context-panel`, tag `v1.2.0`)
 

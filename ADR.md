@@ -136,7 +136,8 @@ The server must:
   Olly Voice).
 - **`static/`** — web UI (Chat / Image / Audio) served by the server.
 - **`desktop/`** — Tauri v2 desktop app + NSIS installer with an 8-screen guided
-  setup wizard; packages the server via `server.spec` (PyInstaller).
+  setup wizard, system tray, and explicit local server controls; packages the server
+  via `server.spec` (PyInstaller).
 - **`scripts/package-release.ps1` / `.sh`** — single-command release packaging for
   the server bundle and the NSIS installer.
 
@@ -177,6 +178,10 @@ The server must:
   *Chosen:* a Tauri desktop app that doubles as an NSIS installer with an 8-screen
   wizard (Detect → Services → Run mode → Models → Install → Test → Launch → Done),
   so non-technical users reach a working Chat + Image + Voice UI without a terminal.
+- **Explicit desktop server lifecycle.** Closing the window keeps the app and server
+  running in the tray. Stopping a desktop-launched server uses its shutdown request;
+  other services require user-configured local commands. The desktop does not kill a
+  process merely because it owns the server port. Sign-in startup is optional.
 - **Server-served web UI (`static/`).**
   *Implicit alternative:* a separate frontend app (React/Vite) with its own build
   and dev server.

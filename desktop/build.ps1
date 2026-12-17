@@ -2,8 +2,10 @@
 # Usage:
 #   .\build.ps1          # debug build
 #   .\build.ps1 -Release # release build + bundle installer
+#   .\build.ps1 -Release -Config <file> # merge a Tauri build configuration
 param(
-    [switch]$Release
+    [switch]$Release,
+    [string]$Config
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,11 +31,16 @@ Push-Location $root
 try {
     if ($Release) {
         # Use the npm-installed Tauri CLI (cargo tauri is not installed).
-        cmd /c "call `"$vcvars`" >nul 2>&1 && npm run tauri build -- --bundles nsis"
+        $configArg = ""
+        if ($Config) {
+            $configPath = (Resolve-Path -LiteralPath $Config).Path
+            $configArg = " --config `"$configPath`""
+        }
+        cmd /c "call `"$vcvars`" >nul 2>&1 && npm run tauri build -- --bundles nsis$configArg"
     } else {
         Push-Location (Join-Path $root "src-tauri")
         try {
-            cmd /c "call `"$vcvars`" >nul 2>&1 && cargo build"
+            cmd /c "call `"$vcvars`" >nul 2>&1 && cargo build --features custom-protocol"
         }
         finally {
             Pop-Location
