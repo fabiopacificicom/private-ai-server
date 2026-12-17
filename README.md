@@ -15,7 +15,7 @@ and **orchestrates sibling microservices** (Open Fantasia for image, video & 3D
 generation, Olly Voice for speech) so a single entry point covers text, vision,
 image, video, 3D, and voice.
 
-> **Current status — v1.2.0**: Production-ready. Local inference orchestrator with
+> **Current status — v1.2.1**: Production-ready. Local inference orchestrator with
 > model modality classification, sibling-server orchestration, a Rust PyO3 inference
 > core (continuous batching + speculative decoding), OpenAI- and Ollama-compatible
 > APIs, a 3D inference pipeline, an authenticated inference dashboard, and a
@@ -116,6 +116,9 @@ There's a native **Windows desktop app + NSIS installer** in [`desktop/`](deskto
 that ships the server as a one-click installer with an 8-screen guided setup wizard
 (Detect → Services → Run mode → Models → Install → Test → Launch → Done). It lets
 non-technical users reach a working Chat + Image + Voice UI without a terminal.
+Closing the window keeps the app in the system tray; its menu offers Settings,
+server logs, sign-in startup, and a choice to quit with or without the server.
+External servers can be controlled with explicitly configured local commands.
 
 ```powershell
 # Package the stripped server bootstrap (from repo root)
@@ -124,8 +127,11 @@ non-technical users reach a working Chat + Image + Voice UI without a terminal.
 # Build the NSIS installer
 cd desktop
 .\build.ps1 -Release
-# output: src-tauri\target\release\bundle\nsis\Private AI_1.1.0_x64-setup.exe
+# output: src-tauri\target\release\bundle\nsis\Private AI_1.2.1_x64-setup.exe
 ```
+
+PyInstaller replaces `dist/ai-server` when rebuilding. Preserve any runtime data
+there (such as `jobs.db`) before using the default output directory.
 
 For a **single-command release build** that rebuilds both the server bundle and
 the installer, use:
@@ -1245,7 +1251,7 @@ MIT
 
 ## Roadmap
 
-**Current Version**: v1.2.0 (tagged; post-v1.1.0 milestones on `dev`)
+**Current Version**: v1.2.1 (desktop startup and tray lifecycle release)
 
 See [`.specs/ROADMAP.md`](.specs/ROADMAP.md) for detailed feature roadmap and timeline.
 

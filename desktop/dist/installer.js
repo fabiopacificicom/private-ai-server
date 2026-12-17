@@ -4,6 +4,8 @@
 // the 8 setup screens (A–H) and calls native Rust commands via `window.__TAURI__`
 // when available. When the AI server is reachable it offers to launch the web UI.
 
+// Keep installer bindings separate from Tauri's injected globals.
+(() => {
 const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI__;
 const invoke = (cmd, args) => {
   if (!isTauri()) {
@@ -31,7 +33,6 @@ const state = {
   installDir: '',
   modelsDir: '',
   launch: 'desktop', // 'desktop' | 'web'
-  startOnBoot: true,
 };
 
 const STEP_LABELS = [
@@ -84,8 +85,7 @@ function esc(s) {
 // Service probing
 // ---------------------------------------------------------------------------
 async function probeAll() {
-  // In Tauri, use the native probe command (fast, parallel). Fall back to
-  // fetch for browser dev.
+  // In Tauri, use the native probe command. Fall back to fetch for browser dev.
   if (isTauri()) {
     try {
       const list = await invoke('probe_services');
@@ -94,7 +94,8 @@ async function probeAll() {
       });
       return;
     } catch (e) {
-      /* fall through to fetch */
+      console.error('Native service detection failed:', e);
+      toast('Native service detection failed; browser checks may be blocked.', true);
     }
   }
   await Promise.all(
@@ -112,10 +113,8 @@ async function probeAll() {
 // ---------------------------------------------------------------------------
 // Screen A — Detect running servers
 // ---------------------------------------------------------------------------
-async function renderDetect() {
+function renderDetect() {
   const list = $('#detectList');
-  list.innerHTML = '<div class="service pending">Detecting services…</div>';
-  await probeAll();
   list.innerHTML = SERVICES.map((svc) => {
     const st = state.statuses[svc.key] || { reachable: false, detail: 'unknown' };
     const badge = st.reachable
@@ -405,21 +404,16 @@ function wire() {
   });
 
   $('#hFinish').addEventListener('click', async () => {
-    // Apply start-on-startup if requested.
     if ($('#startOnBoot').checked) {
+      if (!isTauri()) {
+        toast('Desktop sign-in startup is not available in browser mode.', true);
+        return;
+      }
       try {
-        // Auto-start the bundled server at logon (no admin).
-        const serverCmd = isTauri() ? await bundledServerLaunchCmd() : null;
-        if (serverCmd) {
-          await invoke('register_autostart', {
-            taskName: 'PrivateAI-Services',
-            command: serverCmd,
-          });
-        } else {
-          toast('Server auto-start not available in browser mode.', true);
-        }
+        await invoke('enable_desktop_autostart');
       } catch (e) {
-        toast('Could not register autostart: ' + e.message, true);
+        toast('Could not enable desktop sign-in startup: ' + e, true);
+        return;
       }
     }
     await launch();
@@ -441,16 +435,6 @@ function renderLaunch() {
 // ---------------------------------------------------------------------------
 // Launch — start the server (if needed), then open the web UI
 // ---------------------------------------------------------------------------
-// Resolve a command line that launches the bundled server (for autostart).
-async function bundledServerLaunchCmd() {
-  try {
-    const exe = await invoke('server_binary_path');
-    return 'cmd /c start "" /min "' + exe + '" --port 8005';
-  } catch (e) {
-    return null;
-  }
-}
-
 async function launch() {
   const webUrl = isTauri() ? (await invoke('web_ui_url').catch(() => 'http://127.0.0.1:8005')) : 'http://127.0.0.1:8005';
 
@@ -458,10 +442,9 @@ async function launch() {
   if (isTauri()) {
     try {
       await invoke('start_bundled_server');
-      // Give the server a moment to come up.
-      await new Promise((r) => setTimeout(r, 1500));
     } catch (e) {
-      toast('Could not start the server: ' + e.message, true);
+      toast('Could not start the server: ' + e, true);
+      return;
     }
   }
 
@@ -504,24 +487,42 @@ function loadDefaultDirs() {
 }
 
 async function boot() {
+  wire();
   renderSteps(1);
+  const continueButton = $('#aContinue');
+  continueButton.disabled = true;
+  $('#detectList').innerHTML = '<div class="service pending">Detecting services and restarting the server if needed. This may take a few minutes…</div>';
+
+  if (isTauri()) {
+    try {
+      await invoke('resume_stopped_server');
+    } catch (e) {
+      toast('Could not restart the server: ' + e, true);
+    }
+  }
+  try {
+    await probeAll();
+  } catch (e) {
+    console.error('Service detection failed:', e);
+    $('#detectList').textContent = 'Could not detect services. You can continue setup.';
+    continueButton.disabled = false;
+    return;
+  }
+  renderDetect();
+  continueButton.disabled = false;
 
   // If the AI server is already running and we're not forcing setup, offer to
   // go straight to the app.
-  if (!forceSetup) {
-    await probeAll();
-    if (state.statuses.ai && state.statuses.ai.reachable) {
-      // Server already up — show a lightweight "already running" landing that
-      // lets the user launch immediately or re-run setup.
-      show('#screen-g');
-      renderLaunch();
-      return;
-    }
+  if (!forceSetup && state.statuses.ai && state.statuses.ai.reachable) {
+    // Server already up — show a lightweight "already running" landing that
+    // lets the user launch immediately or re-run setup.
+    show('#screen-g');
+    renderLaunch();
+    return;
   }
 
   show('#screen-a');
-  await renderDetect();
-  wire();
 }
 
 boot();
+})();

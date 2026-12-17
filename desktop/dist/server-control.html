@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Private AI - Server control</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    body { overflow-y: auto; height: auto; }
+    main { max-width: 720px; margin: auto; padding: 32px; }
+    h1 { font-size: 24px; margin-bottom: 10px; }
+    h2 { font-size: 16px; margin: 24px 0 10px; }
+    p { color: var(--text-muted); font-size: 13px; line-height: 1.5; margin-bottom: 16px; }
+    select, input[type="text"] { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); color: var(--text); font: inherit; }
+    label { display: block; font-size: 13px; font-weight: 600; margin: 16px 0 7px; }
+    #status { min-height: 20px; margin-top: 16px; color: var(--text); }
+    #status.error { color: var(--danger); }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Server control</h1>
+    <p>Choose how this desktop starts and stops the server on this machine. Closing the window keeps the app in the system tray.</p>
+    <form id="controlForm">
+      <label for="controlMode">Server launcher</label>
+      <select id="controlMode">
+        <option value="bundled">Bundled desktop server</option>
+        <option value="external">External service, WSL, or Docker Compose</option>
+      </select>
+      <div id="externalControls" hidden>
+        <h2>External commands</h2>
+        <p>Commands run locally as your Windows user. The stop command must stop the service or supervisor, not just a child process. Do not put passwords or tokens in these fields.</p>
+        <label for="startCommand">Start command</label>
+        <input id="startCommand" type="text" autocomplete="off" spellcheck="false" maxlength="4096">
+        <label for="stopCommand">Stop command</label>
+        <input id="stopCommand" type="text" autocomplete="off" spellcheck="false" maxlength="4096">
+      </div>
+      <p>Use the tray menu to turn on startup at Windows sign-in. Existing service startup tasks are not changed.</p>
+      <button id="saveControl" class="btn primary" type="submit">Save settings</button>
+      <p id="status" role="status" aria-live="polite"></p>
+    </form>
+  </main>
+  <script src="server-control.js"></script>
+</body>
+</html>

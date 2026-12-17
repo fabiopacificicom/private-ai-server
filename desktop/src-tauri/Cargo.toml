@@ -1,6 +1,6 @@
 [package]
 name = "private-ai-desktop"
-version = "1.1.0"
+version = "1.2.1"
 description = "Desktop wrapper for Private AI Inference Server"
 edition = "2021"
 
@@ -9,10 +9,13 @@ name = "private_ai_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2", features = ["codegen"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-shell = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

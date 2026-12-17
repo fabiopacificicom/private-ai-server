@@ -63,6 +63,8 @@ body {
 /* Content */
 .content { flex: 1; padding: 40px 48px; overflow-y: auto; }
 .screen { max-width: 640px; }
+/* The hidden attribute must win over any display rule so only one screen shows. */
+.screen[hidden] { display: none !important; }
 .screen h1 { font-size: 24px; margin-bottom: 8px; }
 .lead { color: var(--text-muted); margin-bottom: 24px; font-size: 14px; }
 

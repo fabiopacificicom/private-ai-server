@@ -168,6 +168,91 @@ class TestHealth:
         assert data["status"] == "healthy"
 
 class TestMonitor:
+    def test_server_log_requires_administrator(self, client):
+        assert client.get("/monitor/logs").status_code == 401
+
+    def test_server_log_returns_bounded_tail_and_reports_read_errors(self, admin_client, monkeypatch, tmp_path):
+        logfile = tmp_path / "server.log"
+        logfile.write_bytes(b"x" * (64 * 1024) + b"\nlast entry\n")
+        monkeypatch.setattr(_app_module.config, "SERVER_LOG_FILE", str(logfile))
+
+        response = admin_client.get("/monitor/logs")
+        assert response.status_code == 200
+        assert response.json()["truncated"] is True
+        assert response.json()["text"].endswith("last entry\n")
+        assert len(response.json()["text"].encode("utf-8")) <= 64 * 1024
+
+        logfile.unlink()
+        assert admin_client.get("/monitor/logs").status_code == 503
+
+    def test_desktop_stop_request_is_consumed(self, tmp_path):
+        from threading import Thread
+        from types import SimpleNamespace
+
+        server = SimpleNamespace(should_exit=False)
+        stop_file = tmp_path / "stop.request"
+        watcher = Thread(target=_app_module._watch_desktop_stop_file, args=(server, str(stop_file)))
+        watcher.start()
+        try:
+            stop_file.touch()
+            watcher.join(timeout=3)
+            assert server.should_exit is True
+            assert not stop_file.exists()
+        finally:
+            server.should_exit = True
+            watcher.join(timeout=3)
+
+    def test_desktop_stop_request_shuts_down_real_server(self, tmp_path):
+        import socket
+        import subprocess
+        import time
+        from pathlib import Path
+        from urllib.error import URLError
+        from urllib.request import urlopen
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        stop_file = tmp_path / "stop.request"
+        environment = os.environ.copy()
+        environment.update({
+            "PAI_DESKTOP_STOP_FILE": str(stop_file),
+            "HF_HOME": str(tmp_path / "hf"),
+            "TMP": str(tmp_path),
+            "TEMP": str(tmp_path),
+            "TMPDIR": str(tmp_path),
+        })
+        output = tmp_path / "server-output.log"
+        with output.open("wb") as stream:
+            process = subprocess.Popen(
+                [sys.executable, str(Path(_app_module.__file__).resolve()), "--host", "127.0.0.1", "--port", str(port)],
+                cwd=tmp_path, env=environment, stdout=stream, stderr=subprocess.STDOUT,
+            )
+            try:
+                deadline = time.monotonic() + 60
+                while time.monotonic() < deadline:
+                    if process.poll() is not None:
+                        pytest.fail(f"Server exited before becoming ready; see {output}")
+                    try:
+                        with urlopen(f"http://127.0.0.1:{port}/health", timeout=1) as response:
+                            if response.status == 200:
+                                break
+                    except (OSError, URLError):
+                        time.sleep(0.2)
+                else:
+                    pytest.fail(f"Server did not become ready; see {output}")
+                stop_file.touch()
+                assert process.wait(timeout=15) == 0
+                assert not stop_file.exists()
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=10)
+
     def test_request_log_excludes_body_query_and_monitor_polling(self, admin_client):
         client = admin_client
         _app_module.request_events.clear()

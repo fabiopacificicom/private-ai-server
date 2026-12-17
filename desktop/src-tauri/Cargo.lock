@@ -2377,7 +2377,7 @@ checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
 
 [[package]]
 name = "private-ai-desktop"
-version = "1.1.0"
+version = "1.2.1"
 dependencies = [
  "dirs 5.0.1",
  "serde",
@@ -3328,10 +3328,12 @@ dependencies = [
  "glob",
  "heck 0.5.0",
  "json-patch",
+ "quote",
  "schemars 0.8.22",
  "semver",
  "serde",
  "serde_json",
+ "tauri-codegen",
  "tauri-utils",
  "tauri-winres",
  "walkdir",

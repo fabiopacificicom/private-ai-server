@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src
 
 import config  # noqa: F401 — env setup and backend imports run at import time
 
+import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -142,10 +143,27 @@ def _main() -> None:
     app.state.bind_host = args.host
     app.state.bind_port = args.port
 
-    import uvicorn
+    from threading import Thread
 
     config.log.info("Starting Private AI server on %s:%s", args.host, args.port)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info"))
+    stop_file = os.environ.get("PAI_DESKTOP_STOP_FILE")
+    if stop_file:
+        Thread(target=_watch_desktop_stop_file, args=(server, stop_file), daemon=True).start()
+    server.run()
+
+
+def _watch_desktop_stop_file(server: uvicorn.Server, stop_file: str) -> None:
+    """Gracefully stop a desktop-launched server when its private stop file appears."""
+    while not server.should_exit:
+        if os.path.isfile(stop_file):
+            try:
+                os.unlink(stop_file)
+            except OSError:
+                config.log.exception("Could not remove the desktop stop request")
+            server.should_exit = True
+            return
+        time.sleep(0.5)
 
 
 if __name__ == "__main__":
