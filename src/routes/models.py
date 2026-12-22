@@ -396,6 +396,7 @@ async def hub_search(q: str = "", limit: int = 20, sort: Optional[str] = None):
                 if getattr(m, "last_modified", None) else None,
                 "gated": getattr(m, "gated", None),
                 "modality": classify_modality(m.modelId),
+                "format": _repo_format_from_tags(getattr(m, "tags", None) or []),
             }
             for m in models
         ]
@@ -403,6 +404,21 @@ async def hub_search(q: str = "", limit: int = 20, sort: Optional[str] = None):
     except Exception as e:
         config.log.exception("Hub search failed for %r", q)
         raise HTTPException(status_code=502, detail=f"Hub search failed: {e}")
+
+
+def _repo_format_from_tags(tags: List[str]) -> Optional[str]:
+    """Infer the weight format of a hub repo from its tags.
+
+    Returns "gguf" for GGUF repos (llama.cpp backend), "safetensors" for
+    transformers-compatible repos, or None when unknown.
+    """
+    lowered = [str(t).lower() for t in tags]
+    if any("gguf" in t for t in lowered):
+        return "gguf"
+    # Hub tags include library names like "transformers" or file markers.
+    if any(t in ("transformers", "safetensors") for t in lowered):
+        return "safetensors"
+    return None
 
 
 def _estimate_bytes(info: Any) -> Optional[int]:
@@ -458,8 +474,24 @@ async def hub_model_info(repo_id: str):
 
     estimated = _estimate_bytes(info)
     quantized_repos = await asyncio.to_thread(_find_quantized_repos, repo_id)
+    # model_info() often omits per-file sibling sizes; fetch them when needed.
+    size_overrides: Dict[str, int] = {}
+    missing_sizes = any(
+        getattr(s, "size", None) is None
+        for s in (getattr(info, "siblings", []) or [])
+        if str(getattr(s, "rfilename", "")).lower().endswith((".gguf", ".safetensors"))
+    )
+    if missing_sizes:
+        try:
+            meta_info = await asyncio.to_thread(config.model_info, repo_id, files_metadata=True)
+            size_overrides = {s.rfilename: s.size for s in (meta_info.siblings or [])
+                              if getattr(s, "size", None) is not None}
+        except Exception as exc:
+            config.log.debug("Sibling size lookup failed for %r: %s", repo_id, exc)
+    files = _hub_weight_files(info, size_overrides)
 
     return {
+        "files": files,
         "id": info.modelId,
         "author": getattr(info, "author", None),
         "license": getattr(info, "license", None),
@@ -476,6 +508,81 @@ async def hub_model_info(repo_id: str):
         "quantized_repos": quantized_repos,
         "card": card,
     }
+
+
+def _gguf_quant_label(filename: str) -> Optional[str]:
+    """Extract a quantization label (e.g. Q4_K_M, UD-Q2_K_XL) from a GGUF filename."""
+    stem = filename.rsplit("/", 1)[-1]
+    if stem.lower().endswith(".gguf"):
+        stem = stem[: -len(".gguf")]
+    # Quant tokens are trailing segments like "-Q4_K_M", ".Q5_K_S", or
+    # "-UD-Q2_K_XL" (e.g. "Qwen3-30B-A3B-Instruct-UD-Q2_K_XL.gguf").
+    # Anchoring on the preceding separator prevents matching digit runs
+    # inside model names (e.g. "30B-A3B").
+    match = re.search(
+        r"[-.]((?:UD-)?(?:I?Q|BF)\d[-_][A-Z0-9_]+)$",
+        stem,
+        re.IGNORECASE,
+    )
+    if match:
+        return match.group(1).upper()
+    for known in ("FP16", "BF16", "F32", "Q8_0", "Q4_0"):
+        if known.lower() in stem.lower():
+            return known
+    return None
+
+
+def _hub_weight_files(info: Any, size_overrides: Optional[Dict[str, int]] = None,
+                      limit: int = 50) -> List[Dict[str, Any]]:
+    """List weight-bearing files declared by a hub repo with sizes and backend hints.
+
+    Returns per-file entries for GGUF files plus one grouped entry describing
+    sharded safetensors weights. ``backend`` is "gguf" or "transformers".
+    ``size_overrides`` fills in sibling sizes missing from the basic model_info.
+    """
+    size_overrides = size_overrides or {}
+    siblings = getattr(info, "siblings", []) or []
+    gguf_entries = []
+    st_total = 0
+    st_count = 0
+    other_entries = []
+    # Fall back to the safetensors-derived estimate when per-file sizes are unknown.
+    fallback_st_bytes = _estimate_bytes(info)
+    for s in siblings:
+        name = getattr(s, "rfilename", None)
+        size = getattr(s, "size", None)
+        if size is None and name in size_overrides:
+            size = size_overrides[name]
+        if not name:
+            continue
+        low = name.lower()
+        if low.endswith(".gguf"):
+            gguf_entries.append({
+                "rfilename": name,
+                "size_bytes": size,
+                "kind": "gguf",
+                "quant": _gguf_quant_label(name),
+                "backend": "gguf",
+            })
+        elif low.endswith(".safetensors"):
+            st_total += size or 0
+            st_count += 1
+        elif low.endswith((".bin", ".pt", ".msgpack", ".h5")):
+            other_entries.append({"rfilename": name, "size_bytes": size,
+                                  "kind": "weights-other", "backend": "transformers"})
+
+    result = sorted(gguf_entries, key=lambda e: -(e["size_bytes"] or 0))
+    if st_count:
+        result.insert(0, {
+            "rfilename": None,
+            "size_bytes": st_total or fallback_st_bytes,
+            "kind": "safetensors",
+            "shard_count": st_count,
+            "quant": None,
+            "backend": "transformers",
+        })
+    result.extend(other_entries)
+    return result[:limit]
 
 
 _QUANT_VARIANTS = (

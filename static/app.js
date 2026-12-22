@@ -2340,17 +2340,17 @@ function renderModelInfo(body, info, modelName) {
     html += '</div>';
   }
 
-  // Quantization variants + quantized re-uploads found on the hub.
-  html += '<div class="model-info-section-title">Quantization options</div>';
-  const variants = info.quant_variants || [];
-  if (variants.length) {
-    html += '<div class="quant-list">';
-    for (const v of variants) {
-      html += '<div class="quant-row"><span>' + escapeHtml(v.label) + '</span><span class="quant-size">' +
-        escapeHtml(v.estimated_bytes != null ? '≈ ' + fmtBytesShort(v.estimated_bytes) : 'size unknown') +
-        '</span></div>';
-    }
-    html += '</div>';
+  // Downloadable weight files actually present on the hub, per variant/backend.
+  html += '<div class="model-info-section-title">Download variants</div>';
+  const files = info.files || [];
+  if (files.length) {
+    html += '<div class="variant-list" id="variantList"></div>';
+    const note = files.some((f) => f.backend === 'transformers')
+      ? '<div class="res-note">Safetensors weights run via transformers; large models are auto-quantized to 4-bit at load time. GGUF files run natively on llama.cpp.</div>'
+      : '';
+    html += note;
+  } else {
+    html += '<div class="picker-empty">No downloadable weight files were reported by the hub for this repo.</div>';
   }
   const quantRepos = info.quantized_repos || [];
   if (quantRepos.length) {
@@ -2394,6 +2394,68 @@ function renderModelInfo(body, info, modelName) {
       quantList.appendChild(row);
     }
   }
+  // Download variant rows: one Pull button per concrete artifact.
+  const variantList = body.querySelector('#variantList');
+  if (variantList) {
+    for (const f of files) {
+      variantList.appendChild(buildVariantRow(modelName, f));
+    }
+  }
+}
+
+function buildVariantRow(repoId, file) {
+  const row = document.createElement('div');
+  row.className = 'variant-row';
+
+  const label = document.createElement('div');
+  label.className = 'variant-label';
+  if (file.kind === 'safetensors') {
+    label.textContent = 'Full precision' + (file.shard_count > 1 ? ' (' + file.shard_count + ' shards)' : '');
+  } else if (file.kind === 'gguf') {
+    label.textContent = file.rfilename;
+  } else {
+    label.textContent = file.rfilename || 'weights';
+  }
+  row.appendChild(label);
+
+  const badges = document.createElement('div');
+  badges.className = 'variant-badges';
+  if (file.quant) {
+    const qb = document.createElement('span');
+    qb.className = 'picker-badge badge-quant';
+    qb.textContent = file.quant;
+    badges.appendChild(qb);
+  }
+  const bb = document.createElement('span');
+  bb.className = 'picker-badge badge-backend badge-backend-' + file.backend;
+  bb.textContent = file.backend === 'gguf' ? 'llama.cpp' : 'transformers';
+  bb.title = file.backend === 'gguf'
+    ? 'Runs natively on the llama.cpp backend — no load-time quantization needed.'
+    : 'Runs via transformers; models over the size threshold are auto-quantized to 4-bit at load time.';
+  badges.appendChild(bb);
+  row.appendChild(badges);
+
+  const size = document.createElement('span');
+  size.className = 'quant-size';
+  size.textContent = file.size_bytes != null ? fmtBytesShort(file.size_bytes) : 'size unknown';
+  row.appendChild(size);
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'picker-info-btn variant-pull-btn';
+  btn.textContent = 'Pull';
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      // GGUF files pull as "repo/file.gguf"; safetensors pulls the whole repo.
+      const target = file.rfilename ? repoId + '/' + file.rfilename : repoId;
+      await startPull(target, 'auto', false);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  row.appendChild(btn);
+  return row;
 }
 
 async function repairModel(model, button) {
@@ -2455,6 +2517,15 @@ function buildHubRow(m) {
     gated.className = 'picker-badge badge-gated';
     gated.textContent = 'gated';
     sub.appendChild(gated);
+  }
+  if (m.format) {
+    const fmt = document.createElement('span');
+    fmt.className = 'picker-badge badge-backend badge-backend-' + m.format;
+    fmt.textContent = m.format === 'gguf' ? 'GGUF · llama.cpp' : 'safetensors · transformers';
+    fmt.title = m.format === 'gguf'
+      ? 'Pulls run natively on the llama.cpp backend.'
+      : 'Runs via transformers; large models are auto-quantized to 4-bit at load time.';
+    sub.appendChild(fmt);
   }
   row.appendChild(name);
   row.appendChild(sub);
