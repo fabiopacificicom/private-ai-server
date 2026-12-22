@@ -29,6 +29,27 @@ def test_admin_login_sessions_and_lockout(tmp_path):
     assert not store.valid_session(token)
 
 
+def test_reset_admin_clears_credential_and_sessions_but_keeps_keys(tmp_path, monkeypatch):
+    store = AuthStore(str(tmp_path / "auth.db"))
+    store.setup("long test password")
+    key_id, token = store.create_key("client")
+    assert store.login("long test password")
+
+    prompts = iter(["new test password", "new test password"])
+    monkeypatch.setattr(auth.getpass, "getpass", lambda prompt="": next(prompts))
+    auth.main(["--db", store.path, "--reset-admin"])
+
+    with sqlite3.connect(store.path) as db:
+        assert db.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 0
+    assert store.find_key(token) == (key_id, "client")
+    assert AuthStore(store.path).login("new test password")
+
+
+def test_reset_admin_requires_existing_database(tmp_path):
+    with pytest.raises(SystemExit):
+        auth.main(["--db", str(tmp_path / "missing.db"), "--reset-admin"])
+
+
 def test_keys_are_hashed_and_revocable(tmp_path):
     store = AuthStore(str(tmp_path / "auth.db"))
     store.setup("long test password")

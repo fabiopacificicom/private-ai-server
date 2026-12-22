@@ -1,11 +1,14 @@
 """Local administrator credentials and hashed client API keys."""
 
+import argparse
 import getpass
 import hashlib
 import secrets
 import sqlite3
+import sys
 import time
 import uuid
+from pathlib import Path
 from typing import Optional
 
 MAX_REQUEST_METRICS = 10000
@@ -69,6 +72,18 @@ class AuthStore:
     def configured(self) -> bool:
         with sqlite3.connect(self.path) as db:
             return db.execute("SELECT 1 FROM auth_admin WHERE id=1").fetchone() is not None
+
+    def reset_admin(self) -> None:
+        """Remove the stored administrator credential and invalidate sessions.
+
+        Client keys, enforcement settings and request metrics are untouched.
+        Local console access is the proof of host ownership, matching setup().
+        """
+        with sqlite3.connect(self.path) as db:
+            removed = db.execute("DELETE FROM auth_admin WHERE id=1").rowcount
+            db.execute("DELETE FROM auth_sessions")
+        if not removed:
+            raise ValueError("No administrator is configured")
 
     def login(self, password: str) -> str | None:
         """Verify the password with persistent lockout and issue an opaque session."""
@@ -182,14 +197,40 @@ def get_auth_store() -> AuthStore:
     return _store
 
 
-def main() -> None:
-    """Create an admin password interactively on the server host."""
-    first = getpass.getpass("Administrator password (minimum 12 characters): ")
+def _prompt_password(prompt: str = "Administrator password (minimum 12 characters): ") -> str:
+    """Read and validate a new password interactively."""
+    first = getpass.getpass(prompt)
     second = getpass.getpass("Confirm password: ")
     if first != second:
         raise SystemExit("Passwords do not match")
+    if not 12 <= len(first) <= 1024:
+        raise SystemExit("Administrator password must contain 12 to 1024 characters")
+    return first
+
+
+def main(argv: Optional[list[str]] = None) -> None:
+    """Create or reset the admin password interactively on the server host."""
+    parser = argparse.ArgumentParser(description="Manage the local PAI administrator credential.")
+    parser.add_argument("--db", default="jobs.db",
+                        help="Path to the server database (default: jobs.db in the working directory)")
+    parser.add_argument("--reset-admin", action="store_true",
+                        help="Clear the stored password and sessions, then set a new one")
+    args = parser.parse_args(argv)
+
+    if args.reset_admin:
+        if not Path(args.db).exists():
+            raise SystemExit(f"Database not found: {args.db}")
+        store = AuthStore(args.db)
+        if store.configured():
+            store.reset_admin()
+            print("Stored administrator credential and sessions removed.")
+        first = _prompt_password()
+        store.setup(first)
+        print("Administrator configured. Restart the server to clear in-memory sessions.")
+        return
+
     try:
-        AuthStore().setup(first)
+        AuthStore(args.db).setup(_prompt_password())
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     print("Administrator configured.")

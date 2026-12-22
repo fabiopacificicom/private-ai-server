@@ -1383,6 +1383,12 @@ are stored. Clients send `Authorization: Bearer <key>`. When enforcement is off,
 anonymous inference remains available; administration and monitoring always
 require an administrator session.
 
+If the password is lost it cannot be recovered (only the hash is stored). To set
+a new one, stop the server, run `python src/auth.py --reset-admin` (optionally
+with `--db <path>` for a non-default database location), enter the new password,
+and restart the server. This removes the stored credential and active sessions;
+client keys and request metrics are preserved.
+
 The monitor persists request metadata, named key identity, model, full response
 latency and input/output token counts when supplied by the backend. A `?` means
 the count is unavailable, including for many streaming responses. It does not
