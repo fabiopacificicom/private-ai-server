@@ -2412,7 +2412,10 @@ function buildVariantRow(repoId, file) {
   if (file.kind === 'safetensors') {
     label.textContent = 'Full precision' + (file.shard_count > 1 ? ' (' + file.shard_count + ' shards)' : '');
   } else if (file.kind === 'gguf') {
-    label.textContent = file.rfilename;
+    const base = (file.rfilename || '').split('/').pop();
+    label.textContent = file.shard_count > 1
+      ? base.replace(/[-._]\d{2,5}-of-\d{2,5}\.gguf$/i, '') + ' (' + file.shard_count + ' parts)'
+      : base;
   } else {
     label.textContent = file.rfilename || 'weights';
   }
@@ -2447,9 +2450,16 @@ function buildVariantRow(repoId, file) {
   btn.addEventListener('click', async () => {
     btn.disabled = true;
     try {
-      // GGUF files pull as "repo/file.gguf"; safetensors pulls the whole repo.
-      const target = file.rfilename ? repoId + '/' + file.rfilename : repoId;
-      await startPull(target, 'auto', false);
+      if (file.part_files && file.part_files.length > 1) {
+        // Multi-part quantized upload: pull each part sequentially.
+        for (const part of file.part_files) {
+          await startPull(repoId + '/' + part, 'auto', false);
+        }
+      } else {
+        // Single GGUF file pulls as "repo/file.gguf"; safetensors pulls the repo.
+        const target = file.rfilename ? repoId + '/' + file.rfilename : repoId;
+        await startPull(target, 'auto', false);
+      }
     } finally {
       btn.disabled = false;
     }

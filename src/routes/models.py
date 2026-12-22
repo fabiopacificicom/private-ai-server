@@ -4,7 +4,7 @@ import re
 import shutil
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, HTTPException
 
@@ -532,17 +532,49 @@ def _gguf_quant_label(filename: str) -> Optional[str]:
     return None
 
 
-def _hub_weight_files(info: Any, size_overrides: Optional[Dict[str, int]] = None,
-                      limit: int = 50) -> List[Dict[str, Any]]:
-    """List weight-bearing files declared by a hub repo with sizes and backend hints.
+_SHARD_RE = re.compile(r"[-._](\d{2,5})-of-(\d{2,5})(?:\.gguf)?$", re.IGNORECASE)
 
-    Returns per-file entries for GGUF files plus one grouped entry describing
-    sharded safetensors weights. ``backend`` is "gguf" or "transformers".
-    ``size_overrides`` fills in sibling sizes missing from the basic model_info.
+
+def _gguf_variant_key(filename: str) -> Tuple[str, Optional[int]]:
+    """Group key for a GGUF file: variant group name + total part count.
+
+    Multi-part quantized uploads (e.g. ``UD-Q8_K_XL/model-Q8_K_XL-00001-of-00002.gguf``)
+    share one key via their directory so distinct model flavours inside the same
+    repo (main weights vs MTP/draft heads) stay separate; single-file quants use
+    the parsed quant label with no part count.
+    """
+    stem = filename.rsplit("/", 1)[-1]
+    if stem.lower().endswith(".gguf"):
+        stem = stem[: -len(".gguf")]
+    shard = _SHARD_RE.search(stem)
+    base = _SHARD_RE.sub("", stem) if shard else stem
+    label = _gguf_quant_label(base)
+    if shard:
+        # Unsloth-style layout puts each multi-part variant in its own directory.
+        group = filename.rsplit("/", 2)[-2] if "/" in filename else (label or base)
+        return (group or label or base, int(shard.group(2)))
+    if "/" in filename:
+        # Single files inside a sub-directory belong to that flavour's group
+        # (e.g. "MTP/dflash-model-Q4_K_M.gguf" must not merge with the main
+        # weights' Q4_K_M variant).
+        parent_dir = filename.rsplit("/", 2)[-2]
+        return (parent_dir or label or base, None)
+    return (label or base, None)
+
+
+def _hub_weight_files(info: Any, size_overrides: Optional[Dict[str, int]] = None,
+                      limit: int = 60) -> List[Dict[str, Any]]:
+    """List pullable weight variants declared by a hub repo.
+
+    Safetensors shards collapse into one full-precision entry. GGUF files are
+    grouped by quantization variant so multi-part uploads (``-00001-of-00003``)
+    become a single pullable entry whose reference downloads every part.
+    ``backend`` is "gguf" or "transformers"; ``size_overrides`` fills in sibling
+    sizes missing from the basic model_info.
     """
     size_overrides = size_overrides or {}
     siblings = getattr(info, "siblings", []) or []
-    gguf_entries = []
+    gguf_variants: Dict[Tuple[str, Optional[int]], Dict[str, Any]] = {}
     st_total = 0
     st_count = 0
     other_entries = []
@@ -557,13 +589,24 @@ def _hub_weight_files(info: Any, size_overrides: Optional[Dict[str, int]] = None
             continue
         low = name.lower()
         if low.endswith(".gguf"):
-            gguf_entries.append({
-                "rfilename": name,
-                "size_bytes": size,
-                "kind": "gguf",
-                "quant": _gguf_quant_label(name),
-                "backend": "gguf",
-            })
+            key = _gguf_variant_key(name)
+            entry = gguf_variants.get(key)
+            if entry is None:
+                entry = {
+                    "rfilename": None,  # filled below once parts are known
+                    "size_bytes": 0,
+                    "kind": "gguf",
+                    "quant": key[0],
+                    "backend": "gguf",
+                    "_parts": [],
+                    "_has_size": True,
+                }
+                gguf_variants[key] = entry
+            entry["_parts"].append((name, size))
+            if size is None:
+                entry["_has_size"] = False
+            else:
+                entry["size_bytes"] += size
         elif low.endswith(".safetensors"):
             st_total += size or 0
             st_count += 1
@@ -571,7 +614,22 @@ def _hub_weight_files(info: Any, size_overrides: Optional[Dict[str, int]] = None
             other_entries.append({"rfilename": name, "size_bytes": size,
                                   "kind": "weights-other", "backend": "transformers"})
 
-    result = sorted(gguf_entries, key=lambda e: -(e["size_bytes"] or 0))
+    result = []
+    for entry in gguf_variants.values():
+        parts = sorted(entry.pop("_parts"), key=lambda p: p[0])
+        if len(parts) == 1:
+            entry["rfilename"] = parts[0][0]
+        else:
+            # Single-file references cannot fetch multiple parts; expose them
+            # as an explicit list the client can pull sequentially.
+            entry["rfilename"] = parts[0][0]
+            entry["part_files"] = [p[0] for p in parts]
+            entry["shard_count"] = len(parts)
+        if not entry.pop("_has_size"):
+            entry["size_bytes"] = None
+        result.append(entry)
+    # Sort by quant size descending (largest variant first).
+    result.sort(key=lambda e: -(e["size_bytes"] or 0))
     if st_count:
         result.insert(0, {
             "rfilename": None,
