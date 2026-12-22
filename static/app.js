@@ -2099,6 +2099,8 @@ function buildModelRow(m) {
   const name = document.createElement('div');
   name.className = 'picker-name';
   name.textContent = m.model;
+  row.appendChild(name);
+  attachBrandAvatar(row, m.model);
   const sub = document.createElement('div');
   sub.className = 'picker-sub';
   const modBadge = document.createElement('span');
@@ -2486,6 +2488,73 @@ async function repairModel(model, button) {
   }
 }
 
+// ------------------------------------------------------------------
+// Provider brand avatars (hardcoded map; the HF API exposes no avatar
+// data, so known providers get locally-served logo files from
+// static/brands/ and everyone else falls back to a colored monogram).
+// Keys are normalized provider names (lowercase, alphanumeric only).
+// ------------------------------------------------------------------
+const BRAND_LOGOS = {
+  qwen: { name: 'Qwen', color: '#6148dB', file: 'qwen.svg' },
+  meta: { name: 'Meta', color: '#0866ff', file: 'meta.svg' },
+  mistralai: { name: 'Mistral', color: '#fa500f', file: 'mistral-ai.svg' },
+  google: { name: 'Google', color: '#4285f4', file: 'google.svg' },
+  googlebert: { name: 'Google', color: '#4285f4', file: 'google.svg' },
+  microsoft: { name: 'Microsoft', color: '#5e5e5e', file: 'microsoft.svg' },
+  deepseekai: { name: 'DeepSeek', color: '#4d6bfe', file: 'deepseek.svg' },
+  unsloth: { name: 'Unsloth', color: '#ff9500', file: null },
+  nvidia: { name: 'NVIDIA', color: '#76b900', file: 'nvidia.svg' },
+  cohereforai: { name: 'Cohere', color: '#391D1F', file: 'cohere.svg' },
+  bartowski: { name: 'Bartowski', color: '#e05c5c', file: null },
+  sentencetransformers: { name: 'Sentence Transformers', color: '#f59e0b', file: null },
+  liquidai: { name: 'Liquid', color: '#0ea5e9', file: null },
+  huggingfacethb: { name: 'HuggingFace', color: '#ff9d00', file: null },
+  baai: { name: 'BAAI', color: '#e11d48', file: null },
+  lmstudiocommunity: { name: 'LM Studio', color: '#8a63d2', file: null },
+  tencent: { name: 'Tencent', color: '#2674ce', file: null },
+  thudm: { name: 'THUDM', color: '#3b82f6', file: null },
+  openai: { name: 'OpenAI', color: '#10a37f', file: 'openai.svg' },
+  openaicommunity: { name: 'OpenAI', color: '#10a37f', file: 'openai.svg' },
+  stabilityai: { name: 'Stability AI', color: '#a855f7', file: null },
+  moonshotai: { name: 'Moonshot', color: '#1f2937', file: null },
+  minimax: { name: 'MiniMax', color: '#c34f4f', file: 'minimax.svg' },
+  minimaxai: { name: 'MiniMax', color: '#c34f4f', file: 'minimax.svg' },
+  phi3: { name: 'Phi', color: '#7c3aed', file: null },
+};
+
+// Monogram fallback: first letters of the org name on a brand-colored chip.
+function brandMonogram(provider, color) {
+  const letters = provider.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' +
+    '<rect width="32" height="32" rx="7" fill="' + color + '"/>' +
+    '<text x="16" y="21" font-family="Segoe UI,system-ui,sans-serif" font-size="13"' +
+    ' font-weight="700" fill="#fff" text-anchor="middle">' + letters.toUpperCase() + '</text></svg>';
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
+function brandLogoFor(modelId) {
+  const provider = String(modelId || '').split('/')[0];
+  const norm = provider.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const brand = BRAND_LOGOS[norm];
+  if (!brand) return null; // unknown providers get no avatar
+  if (brand.file) return '/static/brands/' + brand.file;
+  return brandMonogram(provider, brand.color);
+}
+
+// Insert a small brand avatar before the model name in a picker row.
+function attachBrandAvatar(row, modelId) {
+  const src = brandLogoFor(modelId);
+  if (!src) return;
+  const img = document.createElement('img');
+  img.className = 'picker-brand';
+  img.src = src;
+  img.alt = '';
+  img.decoding = 'async';
+  img.addEventListener('error', () => img.remove(), { once: true });
+  const nameEl = row.querySelector('.picker-name');
+  if (nameEl) nameEl.prepend(img);
+}
+
 // Build one hub model row shared by the trending catalogue and live search results.
 function buildHubRow(m) {
   const row = document.createElement('button');
@@ -2496,6 +2565,8 @@ function buildHubRow(m) {
   const name = document.createElement('div');
   name.className = 'picker-name';
   name.textContent = m.id;
+  row.appendChild(name);
+  attachBrandAvatar(row, m.id);
   const sub = document.createElement('div');
   sub.className = 'picker-sub';
   const modBadge = document.createElement('span');
