@@ -2099,6 +2099,8 @@ function buildModelRow(m) {
   const name = document.createElement('div');
   name.className = 'picker-name';
   name.textContent = m.model;
+  row.appendChild(name);
+  attachBrandAvatar(row, m.model);
   const sub = document.createElement('div');
   sub.className = 'picker-sub';
   const modBadge = document.createElement('span');
@@ -2135,7 +2137,8 @@ function buildModelRow(m) {
   const info = document.createElement('button');
   info.type = 'button';
   info.className = 'picker-info-btn';
-  info.textContent = 'Info';
+  setIconBtn(info, 'info');
+  info.setAttribute('aria-label', 'Info');
   info.title = 'Show model card and details from the Hugging Face hub';
   info.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -2146,7 +2149,8 @@ function buildModelRow(m) {
     const repair = document.createElement('button');
     repair.type = 'button';
     repair.className = 'picker-repair-btn';
-    repair.textContent = 'Repair snapshot';
+    setIconBtn(repair, 'wrench');
+    repair.setAttribute('aria-label', 'Repair snapshot');
     repair.title = 'Re-download the broken snapshot (cached blobs are reused)';
     repair.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -2157,7 +2161,8 @@ function buildModelRow(m) {
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'picker-delete-btn';
-  del.textContent = 'Delete';
+  setIconBtn(del, 'trash');
+  del.setAttribute('aria-label', 'Delete');
   del.title = 'Delete this model from disk';
   del.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -2340,17 +2345,17 @@ function renderModelInfo(body, info, modelName) {
     html += '</div>';
   }
 
-  // Quantization variants + quantized re-uploads found on the hub.
-  html += '<div class="model-info-section-title">Quantization options</div>';
-  const variants = info.quant_variants || [];
-  if (variants.length) {
-    html += '<div class="quant-list">';
-    for (const v of variants) {
-      html += '<div class="quant-row"><span>' + escapeHtml(v.label) + '</span><span class="quant-size">' +
-        escapeHtml(v.estimated_bytes != null ? '≈ ' + fmtBytesShort(v.estimated_bytes) : 'size unknown') +
-        '</span></div>';
-    }
-    html += '</div>';
+  // Downloadable weight files actually present on the hub, per variant/backend.
+  html += '<div class="model-info-section-title">Download variants</div>';
+  const files = info.files || [];
+  if (files.length) {
+    html += '<div class="variant-list" id="variantList"></div>';
+    const note = files.some((f) => f.backend === 'transformers')
+      ? '<div class="res-note">Safetensors weights run via transformers; large models are auto-quantized to 4-bit at load time. GGUF files run natively on llama.cpp.</div>'
+      : '';
+    html += note;
+  } else {
+    html += '<div class="picker-empty">No downloadable weight files were reported by the hub for this repo.</div>';
   }
   const quantRepos = info.quantized_repos || [];
   if (quantRepos.length) {
@@ -2394,6 +2399,78 @@ function renderModelInfo(body, info, modelName) {
       quantList.appendChild(row);
     }
   }
+  // Download variant rows: one Pull button per concrete artifact.
+  const variantList = body.querySelector('#variantList');
+  if (variantList) {
+    for (const f of files) {
+      variantList.appendChild(buildVariantRow(modelName, f));
+    }
+  }
+}
+
+function buildVariantRow(repoId, file) {
+  const row = document.createElement('div');
+  row.className = 'variant-row';
+
+  const label = document.createElement('div');
+  label.className = 'variant-label';
+  if (file.kind === 'safetensors') {
+    label.textContent = 'Full precision' + (file.shard_count > 1 ? ' (' + file.shard_count + ' shards)' : '');
+  } else if (file.kind === 'gguf') {
+    const base = (file.rfilename || '').split('/').pop();
+    label.textContent = file.shard_count > 1
+      ? base.replace(/[-._]\d{2,5}-of-\d{2,5}\.gguf$/i, '') + ' (' + file.shard_count + ' parts)'
+      : base;
+  } else {
+    label.textContent = file.rfilename || 'weights';
+  }
+  row.appendChild(label);
+
+  const badges = document.createElement('div');
+  badges.className = 'variant-badges';
+  if (file.quant) {
+    const qb = document.createElement('span');
+    qb.className = 'picker-badge badge-quant';
+    qb.textContent = file.quant;
+    badges.appendChild(qb);
+  }
+  const bb = document.createElement('span');
+  bb.className = 'picker-badge badge-backend badge-backend-' + file.backend;
+  bb.textContent = file.backend === 'gguf' ? 'llama.cpp' : 'transformers';
+  bb.title = file.backend === 'gguf'
+    ? 'Runs natively on the llama.cpp backend — no load-time quantization needed.'
+    : 'Runs via transformers; models over the size threshold are auto-quantized to 4-bit at load time.';
+  badges.appendChild(bb);
+  row.appendChild(badges);
+
+  const size = document.createElement('span');
+  size.className = 'quant-size';
+  size.textContent = file.size_bytes != null ? fmtBytesShort(file.size_bytes) : 'size unknown';
+  row.appendChild(size);
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'picker-info-btn variant-pull-btn';
+  btn.textContent = 'Pull';
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try {
+      if (file.part_files && file.part_files.length > 1) {
+        // Multi-part quantized upload: pull each part sequentially.
+        for (const part of file.part_files) {
+          await startPull(repoId + '/' + part, 'auto', false);
+        }
+      } else {
+        // Single GGUF file pulls as "repo/file.gguf"; safetensors pulls the repo.
+        const target = file.rfilename ? repoId + '/' + file.rfilename : repoId;
+        await startPull(target, 'auto', false);
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  row.appendChild(btn);
+  return row;
 }
 
 async function repairModel(model, button) {
@@ -2414,6 +2491,87 @@ async function repairModel(model, button) {
   }
 }
 
+// ------------------------------------------------------------------
+// Provider brand avatars (hardcoded map; the HF API exposes no avatar
+// data, so known providers get locally-served logo files from
+// static/brands/ and everyone else falls back to a colored monogram).
+// Keys are normalized provider names (lowercase, alphanumeric only).
+// ------------------------------------------------------------------
+const BRAND_LOGOS = {
+  qwen: { name: 'Qwen', color: '#6148dB', file: 'qwen.svg' },
+  meta: { name: 'Meta', color: '#0866ff', file: 'meta.svg' },
+  mistralai: { name: 'Mistral', color: '#fa500f', file: 'mistral-ai.svg' },
+  google: { name: 'Google', color: '#4285f4', file: 'google.svg' },
+  googlebert: { name: 'Google', color: '#4285f4', file: 'google.svg' },
+  microsoft: { name: 'Microsoft', color: '#5e5e5e', file: 'microsoft.svg' },
+  deepseekai: { name: 'DeepSeek', color: '#4d6bfe', file: 'deepseek.svg' },
+  unsloth: { name: 'Unsloth', color: '#ff9500', file: null },
+  nvidia: { name: 'NVIDIA', color: '#76b900', file: 'nvidia.svg' },
+  cohereforai: { name: 'Cohere', color: '#391D1F', file: 'cohere.svg' },
+  bartowski: { name: 'Bartowski', color: '#e05c5c', file: null },
+  sentencetransformers: { name: 'Sentence Transformers', color: '#f59e0b', file: null },
+  liquidai: { name: 'Liquid', color: '#0ea5e9', file: null },
+  huggingfacethb: { name: 'HuggingFace', color: '#ff9d00', file: null },
+  baai: { name: 'BAAI', color: '#e11d48', file: null },
+  lmstudiocommunity: { name: 'LM Studio', color: '#8a63d2', file: null },
+  tencent: { name: 'Tencent', color: '#2674ce', file: null },
+  thudm: { name: 'THUDM', color: '#3b82f6', file: null },
+  openai: { name: 'OpenAI', color: '#10a37f', file: 'openai.svg' },
+  openaicommunity: { name: 'OpenAI', color: '#10a37f', file: 'openai.svg' },
+  stabilityai: { name: 'Stability AI', color: '#a855f7', file: null },
+  moonshotai: { name: 'Moonshot', color: '#1f2937', file: null },
+  minimax: { name: 'MiniMax', color: '#c34f4f', file: 'minimax.svg' },
+  minimaxai: { name: 'MiniMax', color: '#c34f4f', file: 'minimax.svg' },
+  phi3: { name: 'Phi', color: '#7c3aed', file: null },
+};
+
+// Monogram fallback: first letters of the org name on a brand-colored chip.
+function brandMonogram(provider, color) {
+  const letters = provider.replace(/[^a-zA-Z0-9]/g, '').slice(0, 2);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">' +
+    '<rect width="32" height="32" rx="7" fill="' + color + '"/>' +
+    '<text x="16" y="21" font-family="Segoe UI,system-ui,sans-serif" font-size="13"' +
+    ' font-weight="700" fill="#fff" text-anchor="middle">' + letters.toUpperCase() + '</text></svg>';
+  return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
+}
+
+function brandLogoFor(modelId) {
+  const provider = String(modelId || '').split('/')[0];
+  const norm = provider.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const brand = BRAND_LOGOS[norm];
+  if (!brand) return null; // unknown providers get no avatar
+  if (brand.file) return '/static/brands/' + brand.file;
+  return brandMonogram(provider, brand.color);
+}
+
+// Insert a brand avatar chip as the first grid cell of a picker row.
+function attachBrandAvatar(row, modelId) {
+  const src = brandLogoFor(modelId);
+  if (!src) return;
+  const chip = document.createElement('span');
+  chip.className = 'picker-brand-chip';
+  const img = document.createElement('img');
+  img.className = 'picker-brand';
+  img.src = src;
+  img.alt = '';
+  img.decoding = 'async';
+  img.addEventListener('error', () => img.remove(), { once: true });
+  chip.appendChild(img);
+  row.insertBefore(chip, row.firstChild);
+}
+
+// Replace a button's text with an inline lucide SVG (no global icon pass needed).
+function setIconBtn(btn, iconName) {
+  btn.classList.add('picker-icon-btn');
+  btn.innerHTML = ICON_SVG[iconName] || '';
+}
+
+const ICON_SVG = {
+  info: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+  trash: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+  wrench: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+};
+
 // Build one hub model row shared by the trending catalogue and live search results.
 function buildHubRow(m) {
   const row = document.createElement('button');
@@ -2424,6 +2582,8 @@ function buildHubRow(m) {
   const name = document.createElement('div');
   name.className = 'picker-name';
   name.textContent = m.id;
+  row.appendChild(name);
+  attachBrandAvatar(row, m.id);
   const sub = document.createElement('div');
   sub.className = 'picker-sub';
   const modBadge = document.createElement('span');
@@ -2456,6 +2616,15 @@ function buildHubRow(m) {
     gated.textContent = 'gated';
     sub.appendChild(gated);
   }
+  if (m.format) {
+    const fmt = document.createElement('span');
+    fmt.className = 'picker-badge badge-backend badge-backend-' + m.format;
+    fmt.textContent = m.format === 'gguf' ? 'GGUF · llama.cpp' : 'safetensors · transformers';
+    fmt.title = m.format === 'gguf'
+      ? 'Pulls run natively on the llama.cpp backend.'
+      : 'Runs via transformers; large models are auto-quantized to 4-bit at load time.';
+    sub.appendChild(fmt);
+  }
   row.appendChild(name);
   row.appendChild(sub);
   const actions = document.createElement('div');
@@ -2463,7 +2632,8 @@ function buildHubRow(m) {
   const info = document.createElement('button');
   info.type = 'button';
   info.className = 'picker-info-btn';
-  info.textContent = 'Info';
+  setIconBtn(info, 'info');
+  info.setAttribute('aria-label', 'Info');
   info.title = 'Show model card and details from the Hugging Face hub';
   info.addEventListener('click', (event) => {
     event.stopPropagation();
