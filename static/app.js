@@ -2137,7 +2137,8 @@ function buildModelRow(m) {
   const info = document.createElement('button');
   info.type = 'button';
   info.className = 'picker-info-btn';
-  info.textContent = 'Info';
+  setIconBtn(info, 'info');
+  info.setAttribute('aria-label', 'Info');
   info.title = 'Show model card and details from the Hugging Face hub';
   info.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -2148,7 +2149,8 @@ function buildModelRow(m) {
     const repair = document.createElement('button');
     repair.type = 'button';
     repair.className = 'picker-repair-btn';
-    repair.textContent = 'Repair snapshot';
+    setIconBtn(repair, 'wrench');
+    repair.setAttribute('aria-label', 'Repair snapshot');
     repair.title = 'Re-download the broken snapshot (cached blobs are reused)';
     repair.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -2159,7 +2161,8 @@ function buildModelRow(m) {
   const del = document.createElement('button');
   del.type = 'button';
   del.className = 'picker-delete-btn';
-  del.textContent = 'Delete';
+  setIconBtn(del, 'trash');
+  del.setAttribute('aria-label', 'Delete');
   del.title = 'Delete this model from disk';
   del.addEventListener('click', (event) => {
     event.stopPropagation();
@@ -2541,19 +2544,33 @@ function brandLogoFor(modelId) {
   return brandMonogram(provider, brand.color);
 }
 
-// Insert a small brand avatar before the model name in a picker row.
+// Insert a brand avatar chip as the first grid cell of a picker row.
 function attachBrandAvatar(row, modelId) {
   const src = brandLogoFor(modelId);
   if (!src) return;
+  const chip = document.createElement('span');
+  chip.className = 'picker-brand-chip';
   const img = document.createElement('img');
   img.className = 'picker-brand';
   img.src = src;
   img.alt = '';
   img.decoding = 'async';
   img.addEventListener('error', () => img.remove(), { once: true });
-  const nameEl = row.querySelector('.picker-name');
-  if (nameEl) nameEl.prepend(img);
+  chip.appendChild(img);
+  row.insertBefore(chip, row.firstChild);
 }
+
+// Replace a button's text with an inline lucide SVG (no global icon pass needed).
+function setIconBtn(btn, iconName) {
+  btn.classList.add('picker-icon-btn');
+  btn.innerHTML = ICON_SVG[iconName] || '';
+}
+
+const ICON_SVG = {
+  info: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>',
+  trash: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>',
+  wrench: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>',
+};
 
 // Build one hub model row shared by the trending catalogue and live search results.
 function buildHubRow(m) {
@@ -2615,7 +2632,8 @@ function buildHubRow(m) {
   const info = document.createElement('button');
   info.type = 'button';
   info.className = 'picker-info-btn';
-  info.textContent = 'Info';
+  setIconBtn(info, 'info');
+  info.setAttribute('aria-label', 'Info');
   info.title = 'Show model card and details from the Hugging Face hub';
   info.addEventListener('click', (event) => {
     event.stopPropagation();
